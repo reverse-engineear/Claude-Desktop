@@ -196,8 +196,14 @@ fn build_system_prompt(
     s
 }
 
-fn flatten_mcp_result(v: &Value) -> String {
+struct ToolOutput {
+    text: String,
+    images: Vec<ToolImage>,
+}
+
+fn parse_mcp_result(v: &Value) -> ToolOutput {
     let mut parts: Vec<String> = Vec::new();
+    let mut images: Vec<ToolImage> = Vec::new();
     if let Some(arr) = v.get("content").and_then(|c| c.as_array()) {
         for item in arr {
             match item.get("type").and_then(|t| t.as_str()).unwrap_or("") {
@@ -207,8 +213,20 @@ fn flatten_mcp_result(v: &Value) -> String {
                     }
                 }
                 "image" => {
-                    let mime = item.get("mimeType").and_then(|m| m.as_str()).unwrap_or("image");
-                    parts.push(format!("[image content: {mime}]"));
+                    let mime = item
+                        .get("mimeType")
+                        .or_else(|| item.get("mime_type"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("image/png")
+                        .to_string();
+                    if let Some(data) = item.get("data").and_then(|d| d.as_str()) {
+                        // Cap image results so a misbehaving server cannot blow up storage/context.
+                        if images.len() < 4 && !data.is_empty() && data.len() <= 8 * 1024 * 1024 {
+                            images.push(ToolImage { media_type: mime.clone(), data: data.to_string() });
+                        } else {
+                            parts.push(format!("[image content omitted: {mime}]"));
+                        }
+                    }
                 }
                 "resource" => {
                     if let Some(t) = item.pointer("/resource/text").and_then(|t| t.as_str()) {
@@ -231,15 +249,16 @@ fn flatten_mcp_result(v: &Value) -> String {
             parts.push(serde_json::to_string_pretty(sc).unwrap_or_default());
         }
     }
-    if parts.is_empty() {
+    if parts.is_empty() && images.is_empty() {
         parts.push(serde_json::to_string(v).unwrap_or_else(|_| "null".into()));
     }
     let joined = parts.join("\n");
-    if joined.chars().count() > 40000 {
+    let text = if joined.chars().count() > 40000 {
         format!("{}…[truncated]", joined.chars().take(40000).collect::<String>())
     } else {
         joined
-    }
+    };
+    ToolOutput { text, images }
 }
 
 async fn execute_tool(
@@ -249,17 +268,34 @@ async fn execute_tool(
     mcp_bindings: &[ToolBinding],
     name: &str,
     input: &Value,
-) -> std::result::Result<String, String> {
+) -> std::result::Result<ToolOutput, String> {
     if builtin_names.contains(name) {
-        return tools::run_builtin(name, input, ctx).await;
+        return tools::run_builtin(name, input, ctx)
+            .await
+            .map(|text| ToolOutput { text, images: Vec::new() });
     }
     if let Some(b) = mcp_bindings.iter().find(|b| b.exposed_name == name) {
+        if let Ok(Some(server)) = state.db.get_mcp(&b.server_id) {
+            if server.is_computer_use() {
+                let settings = state.db.get_settings().unwrap_or_default();
+                if !settings.computer_use_enabled || ctx.permission_mode != "full" {
+                    return Err("Computer use is not available in this chat. Enable Settings → Computer use and set the chat permission mode to Full access.".into());
+                }
+            }
+        }
         let args = if input.is_object() { input.clone() } else { json!({}) };
         return match state.mcp.call_tool(&b.server_id, &b.tool_name, args).await {
             Ok(v) => {
                 let is_err = v.get("isError").and_then(|x| x.as_bool()).unwrap_or(false);
-                let text = flatten_mcp_result(&v);
-                if is_err { Err(text) } else { Ok(text) }
+                let mut out = parse_mcp_result(&v);
+                if is_err {
+                    Err(format!("{}{}", out.text, if out.images.is_empty() { String::new() } else { format!(" (+{} image(s))", out.images.len()) }))
+                } else {
+                    if out.text.is_empty() && !out.images.is_empty() {
+                        out.text = format!("[{} image(s) returned, e.g. a screenshot]", out.images.len());
+                    }
+                    Ok(out)
+                }
             }
             Err(e) => Err(format!("MCP tool call failed: {e:#}")),
         };
@@ -549,7 +585,24 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
             input_schema: t.input_schema.clone(),
         })
         .collect();
-    let mcp_bindings = state.mcp.tools_for_chat(req.mcp_server_ids.as_deref()).await;
+    // Computer use is only exposed when the feature is enabled AND the chat
+    // runs with full access; otherwise its MCP tools stay hidden from the model.
+    let computer_active = settings.computer_use_enabled && permission_mode == "full";
+    let computer_servers: HashSet<String> = state
+        .db
+        .list_mcp()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.is_computer_use())
+        .map(|s| s.id)
+        .collect();
+    let mcp_bindings: Vec<ToolBinding> = state
+        .mcp
+        .tools_for_chat(req.mcp_server_ids.as_deref())
+        .await
+        .into_iter()
+        .filter(|b| computer_active || !computer_servers.contains(&b.server_id))
+        .collect();
     let mut mcp_server_names: Vec<String> = Vec::new();
     for b in &mcp_bindings {
         if !mcp_server_names.contains(&b.server_name) {
@@ -566,7 +619,7 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
         });
     }
 
-    let system = build_system_prompt(
+    let mut system = build_system_prompt(
         &state,
         &settings,
         &conv,
@@ -577,6 +630,16 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
         &mcp_server_names,
         &req.skill_ids,
     );
+    if computer_active && mcp_bindings.iter().any(|b| computer_servers.contains(&b.server_id)) {
+        let prefix = mcp_bindings
+            .iter()
+            .find(|b| computer_servers.contains(&b.server_id))
+            .and_then(|b| b.exposed_name.rfind("__").map(|i| b.exposed_name[..i + 2].to_string()))
+            .unwrap_or_else(|| "mcp__Computer_Use__".to_string());
+        system.push_str(&format!(
+            "\n<computer_use>\nComputer use is enabled for this session (full access). You can inspect the desktop and control the mouse, keyboard, clipboard and granted applications through these MCP tools (prefix `{prefix}`): request_access, list_apps, list_granted_applications, open_application, screenshot, zoom, cursor_position, left_click, double_click, triple_click, right_click, middle_click, left_click_drag, mouse_move, scroll, type, key, hold_key, left_mouse_down, left_mouse_up, wait, switch_display, read_clipboard, write_clipboard, computer_batch, request_full_control, release_full_control, and app_* tools (app_list_windows, app_screenshot, app_zoom, app_ax_find, app_click, app_type, app_key, app_scroll, app_focus, app_drag, app_menu, app_read_element, app_batch, app_release, app_bring_to_current_space).\nRules:\n- FIRST call `{prefix}request_access` with the apps you need (the visible window's title or an app from list_apps) and a one-sentence reason. Every other action tool fails until access is granted.\n- Call `{prefix}screenshot` before coordinate actions. The image is downscaled for context, but click coordinates are read in the coordinate frame reported by the screenshot (the server scales them to the native screen). Coordinates always refer to the most recent screenshot, never to a zoom image.\n- Inspect the screenshot carefully before clicking; after actions take a fresh screenshot to verify. Use `{prefix}computer_batch` for predictable click/type/key sequences to save round trips.\n- Prefer app_* tools for a specific granted window (call app_screenshot first; supports element indexes from the element list). `app_menu` is Windows-only; on Linux use keyboard shortcuts.\n- Never touch settings, credentials, terminal commands that could harm the machine, or anything outside the user's task. Ask the user before destructive actions. Never type passwords or secrets unless the user explicitly asks.\n- Screenshots show the whole desktop on this backend (not filtered by app allowlist); ignore unrelated windows.\n</computer_use>\n"
+        ));
+    }
 
     let tx_events = tx.clone();
     let on_event = move |ev: ProviderEvent| match ev {
@@ -665,16 +728,18 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
         let mut result_blocks = Vec::new();
         for (id, name, input) in tool_uses {
             emit(&tx, "tool_exec_start", json!({"id": id, "name": name, "input": input}));
-            let (content, is_error) = match execute_tool(&state, &ctx, &builtin_names, &mcp_bindings, &name, &input).await {
-                Ok(s) => (s, false),
-                Err(e) => (e, true),
+            let (output, is_error) = match execute_tool(&state, &ctx, &builtin_names, &mcp_bindings, &name, &input).await {
+                Ok(o) => (o, false),
+                Err(e) => (ToolOutput { text: e, images: Vec::new() }, true),
             };
-            emit(
-                &tx,
-                "tool_result",
-                json!({"tool_use_id": id, "name": name, "content": content, "is_error": is_error}),
-            );
-            result_blocks.push(Block::ToolResult { tool_use_id: id, name, content, is_error });
+            let content = output.text;
+            let images = output.images;
+            let mut result_event = json!({"tool_use_id": id, "name": name, "content": content, "is_error": is_error});
+            if !images.is_empty() {
+                result_event["images"] = serde_json::to_value(&images).unwrap_or_else(|_| json!([]));
+            }
+            emit(&tx, "tool_result", result_event);
+            result_blocks.push(Block::ToolResult { tool_use_id: id, name, content, is_error, images });
         }
         let tool_msg = if incognito {
             Message {

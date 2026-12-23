@@ -4,6 +4,7 @@ use anyhow::Result;
 use std::collections::HashMap;
 
 pub const DEMO_MCP_SCRIPT: &str = include_str!("../scripts/demo_mcp.py");
+pub const COMPUTER_USE_MCP_SCRIPT: &str = include_str!("../scripts/computer_use_mcp.py");
 
 pub fn anthropic_models() -> Vec<String> {
     ANTHROPIC_CATALOG.iter().map(|(id, _, _, _)| id.to_string()).collect()
@@ -175,6 +176,27 @@ pub fn seed_all(db: &Db) -> Result<()> {
             env: Some(HashMap::from([(
                 "CLAUDE_CLONE_DEMO_DIR".to_string(),
                 db.data_dir.to_string_lossy().to_string(),
+            )])),
+            url: None,
+            headers: None,
+            enabled: Some(true),
+        })?;
+    }
+
+    // Bundled Computer Use MCP server. The server is written on every start so
+    // upgrades pick up the latest script; it only becomes visible to chats when
+    // Settings -> Computer use is enabled and the chat uses full access.
+    let cu_script = db.data_dir.join("computer_use_mcp.py");
+    let _ = std::fs::write(&cu_script, COMPUTER_USE_MCP_SCRIPT);
+    if !db.list_mcp()?.iter().any(|s| s.is_computer_use()) {
+        db.create_mcp(&McpServerInput {
+            name: "Computer Use".into(),
+            transport: Some("stdio".into()),
+            command: Some(if cfg!(windows) { "python" } else { "python3" }.into()),
+            args: Some(vec![cu_script.to_string_lossy().to_string()]),
+            env: Some(HashMap::from([(
+                "CLAUDE_CLONE_COMPUTER_USE".to_string(),
+                "1".to_string(),
             )])),
             url: None,
             headers: None,

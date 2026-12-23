@@ -21,7 +21,7 @@ intend to expose it on a trusted network.
 `AppSettings` fields: `theme` (`system`/`light`/`dark`), `display_name`,
 `default_endpoint_id`, `default_model`, `custom_instructions`, `memory_enabled`,
 `send_on_enter`, `show_thinking`, `default_thinking`, `default_effort`,
-`enable_fetch_url`, `show_tool_details`.
+`enable_fetch_url`, `show_tool_details`, `computer_use_enabled` (default `false`).
 
 `ModelInfo` fields: `id`, `name`, `description`, `badge`, `provider`, `endpoint_id`,
 `endpoint_name`, `context_window`, `capabilities` (`vision`, `tools`, `thinking`, `pdf`),
@@ -99,7 +99,9 @@ Block types (`blocks`, tagged by `type`):
 - `{type: "text", text}`
 - `{type: "thinking", thinking}`
 - `{type: "tool_use", id, name, input}`
-- `{type: "tool_result", tool_use_id, content, is_error}`
+- `{type: "tool_result", tool_use_id, content, is_error, images?}` — `images` is an
+  optional array of `{media_type, data}` (base64) returned by tools such as the Computer
+  Use MCP screenshot tool
 - `{type: "image", media_type, data}` (base64)
 
 `ConversationDetail` is a flattened conversation object with an added `messages` array.
@@ -154,7 +156,7 @@ sent every 15 seconds while the model is quiet. Event types:
 | `block_done` | `iteration`, `index`, `block` |
 | `message` | `message` (persisted assistant or tool message) |
 | `tool_exec_start` | `tool_use_id`, `name`, `input` |
-| `tool_result` | `tool_use_id`, `name`, `content`, `is_error` |
+| `tool_result` | `tool_use_id`, `name`, `content`, `is_error`, `images?` (`[{media_type, data}]` base64 images returned by the tool) |
 | `error` | `message` |
 | `done` | `conversation_id`, `title` |
 
@@ -236,7 +238,7 @@ seeded: `docx`, `pdf`, `pdf-reading`, `pptx`, `xlsx`, `frontend-design`,
 | DELETE | `/api/mcp/{id}` | — | `{ok: true}` |
 | POST | `/api/mcp/{id}/connect` | — | `McpServer` with discovered tools/resources/prompts |
 | POST | `/api/mcp/{id}/disconnect` | — | `McpServer` |
-| POST | `/api/mcp/{id}/call` | `{tool, arguments?}` | MCP `tools/call` result |
+| POST | `/api/mcp/{id}/call` | `{tool, arguments?}` | MCP `tools/call` result (may contain `image` content blocks; `403` while Computer Use is disabled in settings) |
 | POST | `/api/mcp/{id}/read_resource` | `{uri}` | MCP `resources/read` result |
 | POST | `/api/mcp/{id}/get_prompt` | `{name, arguments?}` | MCP `prompts/get` result |
 | POST | `/api/mcp/import` | Claude Desktop config JSON `{"mcpServers": {...}}` | `[McpServer]` created |
@@ -256,6 +258,22 @@ The seeded `Local Tools (Demo)` stdio server runs
 `calculate` (`{expression}`), `save_note` (`{title, content}`), `list_notes`,
 `read_note` (`{title}`); resources `demo://about` and `notes://all`; prompt
 `summarize_notes`. MCP transport failures return `502`.
+
+The seeded **`Computer Use`** stdio server runs `python3 <data_dir>/computer_use_mcp.py`
+(`python` on Windows) and exposes 42 tools: `request_access` (must be called first; args
+`apps`, `reason`, optional `clipboardRead`, `clipboardWrite`, `systemKeyCombos`),
+`list_granted_applications`, `list_apps`, `open_application`, `screenshot` (returns
+`image/png` MCP image content), `zoom`, `cursor_position`, `left_click`,
+`double_click`, `triple_click`, `right_click`, `middle_click`, `left_click_drag`,
+`mouse_move`, `scroll`, `type`, `key`, `hold_key`, `left_mouse_down`, `left_mouse_up`,
+`wait`, `switch_display`, `read_clipboard`, `write_clipboard`, `request_full_control`,
+`release_full_control`, `computer_batch`, `app_list_windows`, `app_screenshot`,
+`app_zoom`, `app_ax_find`, `app_click`, `app_type`, `app_key`, `app_scroll`,
+`app_focus`, `app_drag`, `app_menu`, `app_read_element`, `app_batch`, `app_release`,
+`app_bring_to_current_space`. Direct calls to this server return `403` until
+`computer_use_enabled` is true; in chats its tools are additionally hidden unless the
+conversation `permission_mode` is `full`. Chat tool results may carry `images` (see
+`tool_result` above); the backend forwards MCP image content to both provider families.
 
 ## Memories
 

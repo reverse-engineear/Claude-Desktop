@@ -36,6 +36,9 @@ scripts/build-frontend.sh            # Linux
 .\scripts\build-frontend.ps1         # Windows (PowerShell)
 ```
 
+- **Computer use:** the bundled Computer Use MCP server is enabled through Settings →
+  Computer use and only available in Full access chats (Linux X11/XWayland and Windows).
+
 The app connects to `http://127.0.0.1:8787` by default. Override at build/run time:
 
 ```bash

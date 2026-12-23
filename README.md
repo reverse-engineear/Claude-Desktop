@@ -24,6 +24,11 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
 - **Agent tool loop** — built-in tools (`read_file`, `write_file`, `edit_file`,
   `list_directory`, `search_files`, `run_command`, `fetch_url`, `remember`,
   `list_skills`, `load_skill`) plus every tool from connected MCP servers.
+- **Computer use (MCP)** — bundled `Computer Use` MCP server with 42 tools modeled on
+  Claude Desktop's computer-use surface: screenshots/zoom as images returned to the model,
+  mouse clicks/drags/scroll/move, typing and key chords, clipboard, app-scoped
+  screenshots/element lists/app control, batch actions, access allowlist and full control
+  requests. Opt-in via **Settings → Computer use** and usable only in **Full access** chats.
 - **Workspace & permissions** — Chat / Code / Cowork modes with a workspace folder picker,
   file tree, editor, and permission modes (`ask`, `accept_edits`, `full`) enforced by the
   backend; all model file access is sandboxed to the workspace.
@@ -141,6 +146,60 @@ Windows). Use `--data-dir <dir>` or `CLAUDE_CLONE_DATA_DIR` to change it.
 A prebuilt Linux arm64 bundle from the verification run is at
 `frontend/build/linux/arm64/release/bundle/`.
 
+## Computer use (MCP)
+
+The bundled **Computer Use** connector is seeded on first run as a stdio MCP server
+(`<data_dir>/computer_use_mcp.py`, embedded in the backend binary) and is disabled for
+chats by default. It mirrors the tool surface observed in Claude Desktop's computer-use
+MCP (screenshots, zoom, cursor, clicks, drags, scroll, type, key, clipboards, apps,
+batch, access control).
+
+To use it:
+
+1. **Customize → Connectors** should show `Computer Use` connected with 42 tools (it
+   needs Python 3 on PATH: `python3` on Linux/macOS, `python` on Windows).
+2. **Settings → Computer use** → enable and confirm the consent dialog. This is stored as
+   `computer_use_enabled` and defaults to off.
+3. In a chat, set the permission chip in the composer to **Full access**. Computer-use
+   tools are only exposed to the model when the setting is on *and* the chat is Full
+   access; with **Ask before edits** or **Accept edits** the tools are hidden and any call
+   is rejected as an unknown tool.
+4. Ask the model to perform a desktop task. The system prompt instructs it to call
+   `mcp__Computer_Use__request_access` first with the apps/window it needs, then take a
+   `screenshot` and act on frame coordinates. Screenshots are returned as MCP image
+   blocks, forwarded to the model as images (Anthropic `tool_result` image blocks; an
+   image user message after tool results on OpenAI-compatible endpoints), persisted with
+   the tool result, and shown in the chat's tool-result card (expand to view).
+
+![Computer use tool cards](docs/screenshots/computer-use-tools.png)
+
+Example tool flow: `request_access` → `screenshot` → `left_click` / `type` / `key` →
+`screenshot`. The mock provider in `scripts/mock_provider.py` has a `COMPUTER_USE_TEST`
+prompt that exercises request_access → screenshot → mouse_move end-to-end, and
+`scripts/test_computer_use.py` runs it (plus direct MCP and persistence checks) under a
+private Xvfb on Linux.
+
+Safety and platform notes:
+
+- Enabling requires an explicit confirmation dialog; API calls to the Computer Use MCP
+  server return `403` while the setting is off, and chat tool exposure additionally
+  requires Full access.
+- `request_access` records the session allowlist and clipboard grants; other tools fail
+  until it is called. `request_full_control` / `release_full_control` track full-screen
+  control state. `app_read_element` never returns password fields.
+- **Linux:** X11 via `libX11`/`libXtst` (works on X11 and XWayland). Screen capture and
+  input use the X display in `DISPLAY`. Clipboard tools require `xclip` or `xsel`.
+- **Windows:** Win32 via ctypes (GDI capture, SendInput/keybd_event, EnumWindows,
+  clipboard, classic menu bar). The Windows path is implemented but was not executable in
+  the Linux test environment.
+- **Limitations vs. Claude Desktop's native computer use:** screenshots show the whole
+  desktop (no allowlist masking at the compositor); `app_*` tools bring the target window
+  to the foreground rather than acting in the background; app element lists are
+  window/child-window based rather than full platform accessibility trees (macOS AX /
+  Windows UIA); `app_menu` only reads classic Win32 menus; multi-monitor switching is
+  primary-display only; typing non-ASCII text is limited on X11 by the keyboard layout.
+  This is an independent implementation, not Anthropic's native helper.
+
 ### Backend CLI and environment
 
 ```
@@ -171,6 +230,9 @@ cd frontend && flutter analyze && flutter test
 
 # End-to-end smoke test: mock provider + fresh backend + full API/tool/incognito/restart checks
 bash scripts/smoke-test.sh
+
+# Computer Use MCP E2E test (starts its own Xvfb on Linux; 29 checks)
+python3 scripts/test_computer_use.py
 ```
 
 The smoke test starts `scripts/mock_provider.py` (a fake Anthropic/OpenAI SSE provider)
@@ -209,6 +271,7 @@ claude-desktop-clone/
 │   │   ├── state.rs         AppState + incognito store
 │   │   └── models.rs        shared serde models + catalog
 │   ├── scripts/demo_mcp.py  bundled demo MCP server (embedded at build time)
+│   └── scripts/computer_use_mcp.py  bundled Computer Use MCP server (42 tools, ctypes)
 │   └── tests/core.rs        integration tests with mock providers
 ├── frontend/                Flutter desktop app
 │   ├── lib/
@@ -232,7 +295,8 @@ claude-desktop-clone/
 │   ├── build-frontend.ps1        Windows PowerShell build (default target: windows)
 │   ├── mock_provider.py     mock Anthropic/OpenAI SSE provider
 │   ├── smoke_test.py        end-to-end API assertions
-│   └── smoke-test.sh        orchestrates mock + backend + restart check
+│   ├── smoke-test.sh        orchestrates mock + backend + restart check
+│   ├── test_computer_use.py Computer Use MCP E2E test (uses Xvfb on Linux)
 ├── docs/
 │   ├── architecture.md      module map, chat/tool loop, storage, frontend state
 │   ├── api.md               all HTTP routes, SSE/WS chat protocol, tool list
@@ -269,5 +333,12 @@ claude-desktop-clone/
   depends on the server).
 - **MCP** — stdio, Streamable HTTP and SSE transports are implemented; OAuth flows for
   remote MCP servers and MCP sampling/elicitation are not.
+- **Computer use** — works on Linux X11/XWayland (verified end-to-end under Xvfb: MCP
+  tools, mock tool loop, image persistence, chat rendering, real click/type into the
+  Flutter app) and is implemented for Windows Win32 via ctypes (not runnable in this
+  Linux environment). Compared with Claude Desktop's native helper it lacks compositor
+  allowlist masking, background app control (app_* foregrounds the window), full
+  accessibility trees, Linux app menus, and multi-monitor switching; non-ASCII typing on
+  X11 is layout-limited.
 - **Not affiliated with Anthropic.** No official binaries, fonts, or assets are bundled or
   required at runtime; `reference/` contains the downloaded package only as analysis input.

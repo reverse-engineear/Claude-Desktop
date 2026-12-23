@@ -125,11 +125,26 @@ fn anthropic_content(role: &str, blocks: &[Block]) -> Vec<Value> {
             Block::ToolUse { id, name, input } => {
                 out.push(json!({"type": "tool_use", "id": id, "name": name, "input": input}));
             }
-            Block::ToolResult { tool_use_id, content, is_error, .. } => {
+            Block::ToolResult { tool_use_id, content, is_error, images, .. } => {
+                let body = if images.is_empty() {
+                    Value::String(content.clone())
+                } else {
+                    let mut arr: Vec<Value> = Vec::new();
+                    if !content.is_empty() {
+                        arr.push(json!({"type": "text", "text": content}));
+                    }
+                    for img in images {
+                        arr.push(json!({
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": img.media_type, "data": img.data}
+                        }));
+                    }
+                    Value::Array(arr)
+                };
                 out.push(json!({
                     "type": "tool_result",
                     "tool_use_id": tool_use_id,
-                    "content": content,
+                    "content": body,
                     "is_error": is_error
                 }));
             }
@@ -261,14 +276,35 @@ fn build_openai_messages(system: &str, history: &[Message]) -> Result<Vec<Value>
                 msgs.push(obj);
             }
             "tool" => {
+                // OpenAI's tool message content is text-only. Emit all tool
+                // messages first (so tool_call_ids stay contiguous), then a
+                // follow-up user message carrying any images returned by tools
+                // (for example computer-use screenshots on vision models).
+                let mut tool_images: Vec<Value> = Vec::new();
+                let mut image_count = 0usize;
                 for b in &m.blocks {
-                    if let Block::ToolResult { tool_use_id, content, .. } = b {
+                    if let Block::ToolResult { tool_use_id, content, images, .. } = b {
                         msgs.push(json!({
                             "role": "tool",
                             "tool_call_id": tool_use_id,
                             "content": content
                         }));
+                        for img in images {
+                            image_count += 1;
+                            tool_images.push(json!({
+                                "type": "image_url",
+                                "image_url": {"url": format!("data:{};base64,{}", img.media_type, img.data)}
+                            }));
+                        }
                     }
+                }
+                if !tool_images.is_empty() {
+                    let mut parts = vec![json!({
+                        "type": "text",
+                        "text": format!("Image(s) returned by the preceding tool call(s): {image_count} image(s).")
+                    })];
+                    parts.extend(tool_images);
+                    msgs.push(json!({"role": "user", "content": parts}));
                 }
                 // A tool message that also contains text would have nowhere to go in OpenAI's schema; skip it.
             }

@@ -325,8 +325,9 @@ class ToolResultCard extends StatefulWidget {
   final String name;
   final String content;
   final bool isError;
+  final List<ToolImage> images;
 
-  const ToolResultCard({super.key, required this.name, required this.content, this.isError = false});
+  const ToolResultCard({super.key, required this.name, required this.content, this.isError = false, this.images = const []});
 
   @override
   State<ToolResultCard> createState() => _ToolResultCardState();
@@ -335,12 +336,21 @@ class ToolResultCard extends StatefulWidget {
 class _ToolResultCardState extends State<ToolResultCard> {
   bool _expanded = false;
 
+  Uint8List? _decode(String data) {
+    try {
+      return base64Decode(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final display = toolDisplay(widget.name);
     final lines = widget.content.split('\n');
     final preview = widget.content.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final imageCount = widget.images.length;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -367,6 +377,12 @@ class _ToolResultCardState extends State<ToolResultCard> {
                       style: TextStyle(fontSize: 12.5, color: widget.isError ? c.danger : c.muted, fontWeight: FontWeight.w500),
                     ),
                   ),
+                  if (imageCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.image_outlined, size: 13, color: c.accent),
+                    const SizedBox(width: 3),
+                    Text('$imageCount image${imageCount == 1 ? '' : 's'}', style: TextStyle(fontSize: 11, color: c.accent)),
+                  ],
                   const SizedBox(width: 8),
                   Text('${lines.length} line${lines.length == 1 ? '' : 's'}', style: TextStyle(fontSize: 11, color: c.faint)),
                   const SizedBox(width: 2),
@@ -378,15 +394,62 @@ class _ToolResultCardState extends State<ToolResultCard> {
           if (_expanded)
             Container(
               decoration: BoxDecoration(border: Border(top: BorderSide(color: widget.isError ? c.danger.withValues(alpha: 0.25) : c.border))),
-              constraints: const BoxConstraints(maxHeight: 320),
+              constraints: const BoxConstraints(maxHeight: 620),
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(12, 9, 12, 11),
-                child: SelectableText(
-                  widget.content.trim().isEmpty ? '(empty)' : widget.content.trim(),
-                  style: TextStyle(fontFamily: 'monospace', fontFamilyFallback: kMonoFallback, fontSize: 12, height: 1.5, color: c.text),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.content.trim().isNotEmpty || widget.images.isEmpty)
+                      SelectableText(
+                        widget.content.trim().isEmpty ? '(empty)' : widget.content.trim(),
+                        style: TextStyle(fontFamily: 'monospace', fontFamilyFallback: kMonoFallback, fontSize: 12, height: 1.5, color: c.text),
+                      ),
+                    for (final img in widget.images) ...[
+                      const SizedBox(height: 8),
+                      if (_decode(img.data) case final bytes?)
+                        Container(
+                          decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: c.border)),
+                          clipBehavior: Clip.antiAlias,
+                          child: Image.memory(
+                            bytes,
+                            fit: BoxFit.contain,
+                            filterQuality: FilterQuality.medium,
+                            errorBuilder: (_, _, _) => Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text('Image could not be decoded (${img.mediaType})', style: TextStyle(fontSize: 12, color: c.muted)),
+                            ),
+                          ),
+                        )
+                      else
+                        Text('Image could not be decoded (${img.mediaType})', style: TextStyle(fontSize: 12, color: c.muted)),
+                    ],
+                  ],
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class ToolResultMessageView extends StatelessWidget {
+  final Message message;
+
+  const ToolResultMessageView({super.key, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final results = message.blocks.where((b) => b.type == 'tool_result').toList();
+    if (results.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 32, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final b in results)
+            ToolResultCard(name: b.name ?? 'tool', content: b.content ?? '', isError: b.isError, images: b.images),
         ],
       ),
     );
@@ -465,7 +528,7 @@ class AssistantMessageView extends StatelessWidget {
                   case 'tool_use':
                     return ToolUseCard(name: b.name ?? 'tool', input: b.input);
                   case 'tool_result':
-                    return ToolResultCard(name: b.name ?? 'tool', content: b.content ?? '', isError: b.isError);
+                    return ToolResultCard(name: b.name ?? 'tool', content: b.content ?? '', isError: b.isError, images: b.images);
                   case 'attachment':
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8),

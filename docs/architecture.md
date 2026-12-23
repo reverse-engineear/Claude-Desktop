@@ -26,8 +26,8 @@ The clone is split into two processes:
 │  state.rs / db.rs / seed.rs / models.rs ── state, SQLite (WAL), seed data    │
 └──────────────┬───────────────────────────────┬───────────────────────────────┘
                │ HTTPS (rustls)                │ stdio / HTTP / SSE
-        Anthropic or OpenAI-compatible     MCP servers (built-in demo + user ones)
-        endpoints (configurable base URL)
+        Anthropic or OpenAI-compatible     MCP servers (demo tools, Computer Use,
+        endpoints (configurable base URL)  user-configured servers)
 ```
 
 ## Backend modules
@@ -38,15 +38,16 @@ The clone is split into two processes:
 | `src/lib.rs` | `serve(state, addr, static_dir)`: mounts the API router, optional static SPA fallback, CORS, trace layer, Ctrl-C shutdown. Re-exports `AppState`, `APP_VERSION`, `DEFAULT_PORT`. |
 | `src/models.rs` | Serde models: `AppSettings`, `Endpoint`, `EndpointView`, `Project`, `Conversation`, `ConversationDetail` (flattened conversation + messages), `Message`, `Block`, `Skill`, `McpServer`, `Memory`, `Artifact`, chat request/event types, seeded Anthropic catalog and effort levels. |
 | `src/db.rs` | SQLite store (`<data_dir>/claude-clone.db`, WAL). Schema: `settings`, `endpoints`, `projects`, `conversations`, `messages`, `skills`, `mcp_servers`, `memories`. Also provider name normalization and fenced-code artifact extraction. |
-| `src/seed.rs` | First-run seed: settings defaults, bundled skills, three endpoints (Anthropic, OpenAI, local OpenAI-compatible), demo MCP server script written to `<data_dir>/demo_mcp.py`. |
+| `src/seed.rs` | First-run/startup seed: settings defaults, bundled skills, three endpoints (Anthropic, OpenAI, local OpenAI-compatible), demo MCP server script and the bundled `Computer Use` MCP server script (`<data_dir>/computer_use_mcp.py`, `computer_use_mcp.py` embedded via `include_str!`). |
 | `src/state.rs` | `AppState`: db, HTTP client, MCP manager, and the in-memory `incognito` conversation map. |
-| `src/providers.rs` | `stream_turn` for both providers, SSE parsing, tool schemas, thinking/effort mapping, remote model discovery (`fetch_remote_models`, `/v1/models`), endpoint URL helpers. |
-| `src/agent.rs` | `run_chat`: loads/creates conversation, assembles system prompt (mode, project, skills, memories, permission modes), resolves tools (built-ins + MCP + skills), runs provider streaming loop, emits events, executes tools, persists messages, updates title/artifacts/memories. Handles incognito turns without touching SQLite. |
+| `src/providers.rs` | `stream_turn` for both providers, SSE parsing, tool schemas, thinking/effort mapping, remote model discovery (`fetch_remote_models`, `/v1/models`), endpoint URL helpers. Tool results with images are sent as Anthropic `tool_result` image content blocks; for OpenAI-compatible endpoints a user message with `image_url` parts follows the contiguous tool messages. |
+| `src/agent.rs` | `run_chat`: loads/creates conversation, assembles system prompt (mode, project, skills, memories, permission modes, computer-use instructions when active), resolves tools (built-ins + MCP + skills), runs provider streaming loop, emits events, executes tools, persists messages, updates title/artifacts/memories. Parses MCP content into text + `ToolImage` blocks, gates Computer Use MCP tools behind `computer_use_enabled` + full-access permission, and handles incognito turns without touching SQLite. |
 | `src/tools.rs` | Built-in tool definitions and execution; workspace path sandbox (`resolve_in_workspace`); file listing/read/write/edit/search; `run_command`; `remember`; `fetch_url` + HTML→text; `list_skills` / `load_skill`. |
 | `src/mcp.rs` | MCP client manager: stdio child process JSON-RPC (Content-Length/newline framing), Streamable HTTP / SSE transport, initialize handshake, `tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`, `prompts/get`; per-server status and error tracking; chat tool bindings named `mcp__{server}__{tool}` (hash-truncated to 64 chars). |
 | `src/attachments.rs` | Resolves attachments by path or text snippet into text blocks or base64 image/PDF blocks with size limits. |
 | `src/api.rs` | All `/api/*` routes (see `docs/api.md`), SSE chat streaming, WebSocket chat, incognito merge on list/get, export to Markdown, filesystem browser, skill import. |
 | `scripts/demo_mcp.py` | Bundled demo MCP stdio server (`echo`, `get_time`, `calculate`, `save_note`, `list_notes`, `read_note`; resources `demo://about`, `notes://all`; prompt `summarize_notes`). Embedded into the binary via `include_str!` and written on first run. |
+| `scripts/computer_use_mcp.py` | Bundled **Computer Use MCP** stdio server (zero-dependency Python + ctypes). 42 tools aligned with Claude Desktop's computer-use surface: `request_access`, `list_granted_applications`, `list_apps`, `open_application`, `screenshot`, `zoom`, `cursor_position`, `left_click`/`double_click`/`triple_click`/`right_click`/`middle_click`, `mouse_move`, `left_click_drag`, `scroll`, `type`, `key`, `hold_key`, `left_mouse_down`/`left_mouse_up`, `wait`, `switch_display`, `read_clipboard`/`write_clipboard`, `request_full_control`/`release_full_control`, `computer_batch`, and app-scoped tools (`app_list_windows`, `app_screenshot`, `app_zoom`, `app_ax_find`, `app_click`, `app_type`, `app_key`, `app_scroll`, `app_focus`, `app_drag`, `app_menu`, `app_read_element`, `app_batch`, `app_release`, `app_bring_to_current_space`). Linux uses `libX11` + `libXtst`; Windows uses `user32`/`gdi32`/`dwmapi` via ctypes. Returns screenshots as MCP image blocks (`image/png`, downscaled to max 1280px wide; coordinates are in the reported frame and scaled to native pixels). |
 
 ## Chat pipeline
 
@@ -144,6 +145,54 @@ Permission modes: `ask` (read-only; write/shell blocked with a clear tool error)
 through `resolve_in_workspace`, which canonicalizes paths and rejects traversal (`..`,
 absolute paths) and symlinks escaping the workspace root. `run_command` uses `bash -lc`
 on Linux/macOS and `cmd /C` on Windows.
+
+## Computer use
+
+Parity feature for Claude Desktop's local computer-use MCP server (`@ant/computer-use-mcp`
+and `computerUseTeach.js` were observed in the REA pass; tool names in the renderer
+included `screen_*`, `left_click`, `type`, `key`, `computer_batch`, `app_*`, full-control
+requests, clipboard tools and app grants).
+
+- **Transport & seed:** `seed.rs` writes `computer_use_mcp.py` to the data dir on every
+  start (so updates ship automatically) and creates an enabled MCP server named
+  `Computer Use` (command `python3` on Unix, `python` on Windows). It appears in
+  Customize → Connectors and connects in the background like any stdio server.
+- **Gating:** `AppSettings.computer_use_enabled` defaults to `false`. In chat, computer-use
+  tools are filtered out unless the setting is true **and** the conversation permission
+  mode is `full`. `POST /api/mcp/{id}/call` returns `403` for this server while the setting
+  is off. Enabling in Settings shows a consent dialog.
+- **Session allowlist:** The MCP server keeps in-memory session state: `request_access`
+  records granted apps plus optional clipboard/system-key grants. Every other action tool
+  requires access; `app_*` requires the app to be granted. `open_application`,
+  `app_list_windows`, `app_screenshot`, etc. validate against the grant list.
+- **Screenshots & coordinates:** `screenshot` captures the desktop, stores the native
+  full-resolution RGB frame for `zoom`, downscales the returned PNG to at most 1280px
+  wide, and records the frame/source ratio. Click/move/scroll coordinates are given in
+  the latest screenshot's frame and mapped back to native coordinates. `app_screenshot`
+  crops to the target window and stores window-local coordinates.
+- **Image tool results:** MCP `image` content blocks (from any MCP server, not just
+  Computer Use) are parsed in `agent.rs::parse_mcp_result` into `ToolImage { media_type,
+  data }` (max 4 images, ≤8 MB base64 each), stored on `Block::ToolResult.images`,
+  emitted in the `tool_result` SSE event, and persisted. Anthropic requests embed them as
+  `image` blocks inside `tool_result.content`; OpenAI-compatible requests append a user
+  message with `image_url` parts after the tool messages (vision models see the
+  screenshot). The Flutter `ToolResultCard` shows an image count and renders the images
+  when expanded; tool messages are rendered after the assistant's tool-use card.
+- **Tool implementation (`computer_use_mcp.py`):**
+  - Linux X11 (`ctypes` + `libX11.so.6`/`libXtst.so.6`): `XGetImage` capture decoded from
+    the XImage buffer, XTest input, XQueryTree window enumeration, `XSetInputFocus`/
+    `XRaiseWindow` for app focus, `xclip`/`xsel` for clipboard (or an error if absent).
+  - Windows Win32 (`ctypes`): DPI-aware GDI `BitBlt`/`GetDIBits` capture across the
+    virtual desktop, `SetCursorPos`/`mouse_event`/`keybd_event`/`SendInput` (Unicode
+    typing), `EnumWindows`/`EnumChildWindows`, `DwmGetWindowAttribute` bounds, clipboard
+    via Win32, classic `GetMenu*`/`WM_COMMAND` for `app_menu`.
+  - `computer_batch` / `app_batch` execute up to 10/20 actions in order, return
+    interleaved image blocks and stop on the first error.
+- **Known limitations:** screenshots are not masked by allowlist; app actions foreground
+  the target window instead of true background control; accessibility element lists are
+  coarse (window + named child windows, no UIA/AX trees); `app_menu` is Windows-only;
+  single display; X11 typing is layout-limited for non-ASCII characters; Windows backend
+  is implemented but not exercised in this Linux test environment.
 
 ## Incognito chats
 

@@ -210,6 +210,20 @@ class Conversation {
       );
 }
 
+class ToolImage {
+  final String mediaType;
+  final String data;
+
+  const ToolImage({required this.mediaType, required this.data});
+
+  factory ToolImage.fromJson(Map<String, dynamic> j) => ToolImage(
+        mediaType: _asString(j['media_type'], 'image/png'),
+        data: _asString(j['data']),
+      );
+
+  Map<String, dynamic> toJson() => {'media_type': mediaType, 'data': data};
+}
+
 class Block {
   final String type;
   final String? text;
@@ -223,6 +237,7 @@ class Block {
   final bool isError;
   final String? mime;
   final String? data;
+  final List<ToolImage> images;
 
   Block({
     required this.type,
@@ -237,6 +252,7 @@ class Block {
     this.isError = false,
     this.mime,
     this.data,
+    this.images = const [],
   });
 
   factory Block.fromJson(Map<String, dynamic> j) => Block(
@@ -252,6 +268,9 @@ class Block {
         isError: _asBool(j['is_error']),
         mime: j['mime'] as String?,
         data: j['data'] as String?,
+        images: (j['images'] is List)
+            ? (j['images'] as List).whereType<Map>().map((e) => ToolImage.fromJson(Map<String, dynamic>.from(e))).toList()
+            : const [],
       );
 
   Map<String, dynamic> toJson() {
@@ -275,6 +294,7 @@ class Block {
         map['name'] = name ?? '';
         map['content'] = content ?? '';
         map['is_error'] = isError;
+        if (images.isNotEmpty) map['images'] = images.map((e) => e.toJson()).toList();
         break;
       case 'attachment':
         map['name'] = name ?? 'attachment';
@@ -506,6 +526,7 @@ class AppSettings {
   String defaultEffort;
   bool enableFetchUrl;
   bool showToolDetails;
+  bool computerUseEnabled;
 
   AppSettings({
     this.theme = 'system',
@@ -520,6 +541,7 @@ class AppSettings {
     this.defaultEffort = 'medium',
     this.enableFetchUrl = true,
     this.showToolDetails = true,
+    this.computerUseEnabled = false,
   });
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
@@ -535,6 +557,7 @@ class AppSettings {
         defaultEffort: _asString(j['default_effort'], 'medium'),
         enableFetchUrl: _asBool(j['enable_fetch_url'], true),
         showToolDetails: _asBool(j['show_tool_details'], true),
+        computerUseEnabled: _asBool(j['computer_use_enabled']),
       );
 }
 

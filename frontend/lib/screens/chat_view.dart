@@ -205,7 +205,9 @@ class _ChatViewState extends State<ChatView> {
                       message: msgs[i],
                       isLast: i == lastAssistantIndex && !state.sending && state.activeConversation != null,
                       onRegenerate: i == lastAssistantIndex && !state.sending && state.activeConversation != null ? () => state.regenerateLast() : null,
-                    ),
+                    )
+                  else if (msgs[i].role == 'tool')
+                    ToolResultMessageView(message: msgs[i]),
                 if (state.sending || state.live.active) LiveMessageView(live: state.live),
               ],
             ),

@@ -129,6 +129,15 @@ class Handler(BaseHTTPRequestHandler):
                     last_results.append(b)
         if last_results:
             ids = [b.get("tool_use_id") for b in last_results]
+            if "toolu_cu_access" in ids:
+                self._sse(anthropic_tool("toolu_cu_shot", "mcp__Computer_Use__screenshot", {}))
+                return
+            if "toolu_cu_shot" in ids:
+                self._sse(anthropic_tool("toolu_cu_move", "mcp__Computer_Use__mouse_move", {"coordinate": [120, 140]}))
+                return
+            if "toolu_cu_move" in ids:
+                self._sse(anthropic_text("Computer use test complete: screenshot captured and pointer moved."))
+                return
             if "toolu_write" in ids:
                 self._sse(anthropic_text("Wrote the file with write_file."))
                 return
@@ -149,6 +158,9 @@ class Handler(BaseHTTPRequestHandler):
             self._sse(anthropic_text("Tool finished."))
             return
         text = last_user_text(msgs)
+        if "COMPUTER_USE_TEST" in text:
+            self._sse(anthropic_tool("toolu_cu_access", "mcp__Computer_Use__request_access", {"apps": ["Claude Desktop Clone"], "reason": "verify computer use"}))
+            return
         if "WRITE_TEST" in text:
             self._sse(anthropic_tool("toolu_write", "write_file", {"path": "hello.txt", "content": "hi from tool"}))
             return

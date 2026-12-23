@@ -25,6 +25,20 @@ void main() {
     expect(conv.effort, 'high');
   });
 
+  test('Block parses tool_result images', () {
+    final b = Block.fromJson({
+      'type': 'tool_result',
+      'name': 'mcp__Computer_Use__screenshot',
+      'content': 'Screenshot 1024x768',
+      'images': [
+        {'media_type': 'image/png', 'data': 'iVBORw0KGgo='},
+      ],
+    });
+    expect(b.images.length, 1);
+    expect(b.images.first.mediaType, 'image/png');
+    expect((b.toJson()['images'] as List).length, 1);
+  });
+
   testWidgets('app boots to a connection screen when backend is unreachable', (tester) async {
     await tester.pumpWidget(const ClaudeCloneApp());
     await tester.pump();

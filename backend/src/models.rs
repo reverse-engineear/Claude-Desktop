@@ -196,6 +196,12 @@ pub fn new_id(prefix: &str) -> String {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ToolImage {
+    pub media_type: String,
+    pub data: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
     Text {
@@ -219,6 +225,9 @@ pub enum Block {
         content: String,
         #[serde(default)]
         is_error: bool,
+        /// Optional image content returned by a tool (e.g. screenshots from a computer-use MCP server).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<ToolImage>,
     },
     Attachment {
         name: String,
@@ -334,6 +343,18 @@ pub struct McpServer {
 }
 
 impl McpServer {
+    /// Identify the bundled computer-use MCP server (by name or script path).
+    pub fn is_computer_use(&self) -> bool {
+        let n = self.name.to_lowercase();
+        if n.contains("computer use") || n.contains("computer-use") || n.contains("computer_use") {
+            return true;
+        }
+        self.args.iter().any(|a| {
+            let low = a.to_lowercase().replace('\\', "/");
+            low.ends_with("computer_use_mcp.py")
+        })
+    }
+
     pub fn redacted(&self) -> McpServer {
         let mut copy = self.clone();
         copy.headers = copy
@@ -405,6 +426,7 @@ pub struct AppSettings {
     pub default_effort: String,
     pub enable_fetch_url: bool,
     pub show_tool_details: bool,
+    pub computer_use_enabled: bool,
 }
 
 impl Default for AppSettings {
@@ -422,6 +444,7 @@ impl Default for AppSettings {
             default_effort: "medium".into(),
             enable_fetch_url: true,
             show_tool_details: true,
+            computer_use_enabled: false,
         }
     }
 }
@@ -440,6 +463,7 @@ pub struct SettingsPatch {
     pub default_effort: Option<String>,
     pub enable_fetch_url: Option<bool>,
     pub show_tool_details: Option<bool>,
+    pub computer_use_enabled: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize)]

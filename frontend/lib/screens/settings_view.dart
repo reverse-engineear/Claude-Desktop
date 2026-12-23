@@ -29,6 +29,35 @@ class _SettingsViewState extends State<SettingsView> {
     super.dispose();
   }
 
+  Future<void> _toggleComputerUse(BuildContext context, bool value) async {
+    if (value) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Enable computer use?'),
+          content: const SizedBox(
+            width: 460,
+            child: Text(
+              'Claude will be able to take screenshots of your entire desktop and control the mouse, keyboard and (if granted) the clipboard through the Computer Use MCP server.\n\n'
+              'Safeguards:\n'
+              '• Computer use tools are only given to chats whose permission mode is set to Full access.\n'
+              '• Each session must call request_access for the applications it wants to use.\n'
+              '• Screenshots are stored in the conversation history and sent to your configured model endpoint.\n\n'
+              'You can turn this off again at any time.',
+              style: TextStyle(fontSize: 13.5, height: 1.45),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Enable computer use')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    await _patch({'computer_use_enabled': value}, toast: value ? 'Computer use enabled — switch a chat to Full access to use it' : 'Computer use disabled');
+  }
+
   Future<void> _patch(Map<String, dynamic> patch, {String? toast}) async {
     final state = AppScope.of(context, listen: false);
     try {
@@ -62,6 +91,7 @@ class _SettingsViewState extends State<SettingsView> {
                 'default_effort': 'medium',
                 'enable_fetch_url': true,
                 'show_tool_details': true,
+                'computer_use_enabled': false,
               }, toast: 'Settings reset to defaults'),
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
               label: const Text('Reset defaults'),
@@ -195,6 +225,13 @@ class _SettingsViewState extends State<SettingsView> {
                       _row(c, 'Show thinking', 'Display extended-thinking blocks in responses.', Switch(value: s.showThinking, onChanged: (v) => _patch({'show_thinking': v}))),
                       const _Gap(),
                       _row(c, 'Show tool details', 'Display tool calls and results in responses.', Switch(value: s.showToolDetails, onChanged: (v) => _patch({'show_tool_details': v}))),
+                      const _Gap(),
+                      _row(
+                        c,
+                        'Computer use',
+                        'Let Claude see the screen and control the mouse, keyboard, clipboard and applications through the bundled Computer Use MCP server. Only chats set to Full access can use it; requires Python, Linux X11/XWayland or Windows.',
+                        Switch(value: s.computerUseEnabled, onChanged: (v) => _toggleComputerUse(context, v)),
+                      ),
                     ]),
                     const SizedBox(height: 14),
                     _sectionCard(c, 'Backend', Icons.dns_outlined, [

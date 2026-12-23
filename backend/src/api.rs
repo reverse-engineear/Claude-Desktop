@@ -158,6 +158,9 @@ async fn patch_settings(State(state): State<AppState>, Json(patch): Json<Setting
     if let Some(v) = patch.show_tool_details {
         s.show_tool_details = v;
     }
+    if let Some(v) = patch.computer_use_enabled {
+        s.computer_use_enabled = v;
+    }
     state.db.save_settings(&s)?;
     Ok(Json(s))
 }
@@ -515,8 +518,11 @@ async fn export_conversation(State(state): State<AppState>, Path(id): Path<Strin
                 Block::ToolUse { name, input, .. } => {
                     md.push_str(&format!("**Tool call:** `{name}`\n\n```json\n{}\n```\n\n", serde_json::to_string_pretty(input).unwrap_or_default()));
                 }
-                Block::ToolResult { name, content, .. } => {
+                Block::ToolResult { name, content, images, .. } => {
                     md.push_str(&format!("**Tool result:** `{name}`\n\n```\n{}\n```\n\n", content.chars().take(4000).collect::<String>()));
+                    if !images.is_empty() {
+                        md.push_str(&format!("_({} image(s) returned by this tool are shown in the app)_\n\n", images.len()));
+                    }
                 }
                 Block::Attachment { name, .. } => {
                     md.push_str(&format!("_[Attachment: {name}]_\n\n"));
@@ -885,8 +891,14 @@ async fn disconnect_mcp(State(state): State<AppState>, Path(id): Path<String>) -
 }
 
 async fn call_mcp_tool(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
-    if state.db.get_mcp(&id)?.is_none() {
+    let Some(server) = state.db.get_mcp(&id)? else {
         return Err(ApiError::not_found("MCP server not found"));
+    };
+    if server.is_computer_use() && !state.db.get_settings()?.computer_use_enabled {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Computer use is disabled. Enable it in Settings → Computer use first.",
+        ));
     }
     let tool = body.get("tool").and_then(|t| t.as_str()).ok_or_else(|| ApiError::bad("tool is required"))?;
     let arguments = body.get("arguments").cloned().unwrap_or_else(|| json!({}));

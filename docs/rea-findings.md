@@ -128,6 +128,33 @@ native helpers). The clone keeps the same product shape — Skills, Connectors (
 Artifacts, Projects, Chat/Code/Cowork modes, incognito — and implements it with open
 technologies instead of the proprietary Electron/native bridges.
 
+### Computer use
+
+The package depends on `@ant/computer-use-mcp` and ships `.vite/build/computerUseTeach.js`
+(a `SableOtterHud` preload bridge). Renderer chunks also contain the computer-use tool
+surface and guards:
+
+- Local computer-use tools observed in `.vite/build/index.chunk-effvmm4k.js`:
+  `request_access`, `list_granted_applications`, `list_apps`, `open_application`,
+  `screenshot`, `zoom`, `cursor_position`, `left_click`, `double_click`, `triple_click`,
+  `right_click`, `middle_click`, `type`, `key`, `scroll`, `left_click_drag`, `mouse_move`,
+  `switch_display`, `read_clipboard`, `write_clipboard`, `wait`, `hold_key`,
+  `left_mouse_down`, `left_mouse_up`, `computer_batch`, `request_full_control`,
+  `release_full_control`, plus app-scoped tools `app_list_windows`, `app_ax_find`,
+  `app_screenshot`, `app_zoom`, `app_click`, `app_type`, `app_key`, `app_scroll`,
+  `app_focus`, `app_drag`, `app_menu`, `app_batch`, `app_release`,
+  `app_bring_to_current_space`, `app_read_element`.
+- A separate `screen_*` toolset (`screen_list`, `screen_show`, `screen_shot`,
+  `screen_zoom`, `screen_cursor_position`, `screen_click`, `screen_move`,
+  `screen_drag`, `screen_scroll`, `screen_type`, `screen_key`, `screen_hold_key`,
+  `screen_batch`) targets framebuffer / VNC "screens" configured in
+  `.claude/launch.json`.
+- Tool descriptions show key design points: `request_access` must precede other actions
+  and lists apps with a reason plus separate clipboard grants; screenshots establish a
+  coordinate frame; clicks validate against the latest screenshot; app tools use
+  element indexes from accessibility summaries; full-screen vs. background control have
+  separate approvals (`request_full_control` / `release_full_control`).
+
 ### Modes and local execution
 
 The official desktop docs describe the Code tab (parallel sessions, diff review, app
@@ -153,6 +180,7 @@ remote model lists via discovery for both Anthropic and OpenAI-compatible endpoi
 | Seven bundled skills | Seeded skills + skill editor/import, composer picker, automatic skill injection and `load_skill` |
 | Separate artifact windows/libs | Derived artifacts list/detail, copy, open source chat; code blocks styled in chat |
 | Code tab, diffs, local execution consent | Code/Cowork modes, workspace picker, sandboxed file tools, `run_command` behind permission modes |
+| Computer use / `@ant/computer-use-mcp` | Bundled `Computer Use` MCP server with 42 tools (screenshots as images, mouse/keyboard/clipboard, batch, apps, access allowlist, full-control requests); opt-in setting + full-access chat gating; image tool results persisted and rendered in chat. Linux X11 tested; Windows Win32 implemented. See limitations in README (no compositor allowlist masking, no background AX control, app_menu Windows-only). |
 | Connectors / computer use / browser tools | MCP connectors plus built-in `fetch_url` and workspace tools |
 | Streaming answers, extended thinking | SSE streaming with text/thinking/tool delta events and effort levels |
 | Incognito / temporary chats | In-memory incognito conversations that never touch SQLite |

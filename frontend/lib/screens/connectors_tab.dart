@@ -698,13 +698,30 @@ class _McpCardState extends State<_McpCard> {
     setState(() => _log = 'Calling $tool…');
     try {
       final res = await state.callMcpTool(widget.server.id, tool, args);
-      final text = prettyJson(res['content'] ?? res);
+      final text = _mcpResultPreview(res);
       setState(() => _log = 'Tool: $tool\n\n$text');
       await state.loadMcp();
     } catch (e) {
       setState(() => _log = 'Tool: $tool\n\nError: $e');
       if (context.mounted) showToast(context, '$e', error: true);
     }
+  }
+
+  static String _mcpResultPreview(Map<String, dynamic> res) {
+    final content = res['content'];
+    if (content is List) {
+      final parts = <String>[];
+      for (final item in content) {
+        if (item is Map && item['type'] == 'image') {
+          final mime = item['mimeType'] ?? item['mime_type'] ?? 'image/png';
+          parts.add('[image: $mime, ${'${item['data'] ?? ''}'.length} base64 chars]');
+        } else {
+          parts.add(prettyJson(item));
+        }
+      }
+      return parts.join('\n');
+    }
+    return prettyJson(content ?? res);
   }
 
   Future<void> _readResource(BuildContext context, AppState state, String uri) async {

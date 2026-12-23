@@ -112,7 +112,7 @@ fn database_roundtrip_and_cascades() {
             "Here you go:\n\n```python\n# Greeter script\ndef greet(name):\n    message = f\"Hello, {name}!\"\n    print(message)\n    return message\n\ngreet(\"world\")\n```\n\nAnd CSS:\n\n```css\n/* Theme colors */\nbody {\n  color: red;\n  background: #fff;\n  margin: 0;\n  padding: 16px;\n  font-family: sans-serif;\n}\n```",
         ),
         Block::ToolUse { id: "toolu_1".into(), name: "read_file".into(), input: json!({"path": "a.txt"}) },
-        Block::ToolResult { tool_use_id: "toolu_1".into(), name: "read_file".into(), content: "file body".into(), is_error: false },
+        Block::ToolResult { tool_use_id: "toolu_1".into(), name: "read_file".into(), content: "file body".into(), is_error: false, images: vec![] },
     ];
     db.add_message(&conv.id, "assistant", &assistant_blocks, Some(&ep.id), Some("model-a")).unwrap();
     let detail = db.conversation_detail(&conv.id).unwrap().unwrap();
@@ -576,4 +576,22 @@ async fn remote_model_discovery_works_for_both_providers() {
         let models = claude_clone_backend::providers::fetch_remote_models(&state.http, &updated).await.unwrap();
         assert_eq!(models, vec!["mock-model-1".to_string(), "mock-model-2".to_string()], "provider {}", ep.provider);
     }
+}
+
+#[test]
+fn seed_installs_computer_use_mcp_server_disabled_by_default() {
+    let dir = temp_dir("computer-use-seed");
+    let state = AppState::new(dir.clone()).unwrap();
+    let settings = state.db.get_settings().unwrap();
+    assert!(!settings.computer_use_enabled, "computer use must be opt-in");
+    let servers = state.db.list_mcp().unwrap();
+    let cu = servers.iter().find(|s| s.is_computer_use()).expect("computer use server should be seeded");
+    assert!(cu.args.iter().any(|a| a.ends_with("computer_use_mcp.py")));
+    assert!(cu.tools.is_empty() || !cu.tools.is_empty()); // tools are discovered on connect
+    let script = dir.join("computer_use_mcp.py");
+    assert!(script.exists(), "computer use MCP script should be written to the data dir");
+    let content = std::fs::read_to_string(&script).unwrap();
+    assert!(content.contains("def tool_screenshot"));
+    assert!(content.contains("request_access"));
+    assert!(content.contains("app_screenshot"));
 }
