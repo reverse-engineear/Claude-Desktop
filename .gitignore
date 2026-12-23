@@ -1,0 +1,17 @@
+# Build outputs
+/backend/target/
+/frontend/build/
+/frontend/.dart_tool/
+/frontend/.idea/
+*.iml
+
+# Large local analysis inputs (hosting limits / not redistributable)
+/reference/
+/docs/rea/targeted.json
+/docs/rea/app-summary.out
+
+# Local runtime data and logs
+*.log
+.DS_Store
+__pycache__/
+*.pyc
