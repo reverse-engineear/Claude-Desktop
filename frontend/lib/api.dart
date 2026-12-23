@@ -21,6 +21,11 @@ String defaultApiBase() {
     if (origin.isNotEmpty && origin != 'null') return origin;
     return 'http://127.0.0.1:8787';
   }
+  // The Android emulator reaches the host machine's loopback via 10.0.2.2.
+  // On Windows and Linux desktop the backend runs on the same machine.
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    return 'http://10.0.2.2:8787';
+  }
   return 'http://127.0.0.1:8787';
 }
 

@@ -169,7 +169,8 @@ pub fn seed_all(db: &Db) -> Result<()> {
         db.create_mcp(&McpServerInput {
             name: "Local Tools (Demo)".into(),
             transport: Some("stdio".into()),
-            command: Some("python3".into()),
+            // Windows Python installs provide `python`; Unix systems use `python3`.
+            command: Some(if cfg!(windows) { "python" } else { "python3" }.into()),
             args: Some(vec![script.to_string_lossy().to_string()]),
             env: Some(HashMap::from([(
                 "CLAUDE_CLONE_DEMO_DIR".to_string(),

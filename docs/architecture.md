@@ -142,7 +142,8 @@ Permission modes: `ask` (read-only; write/shell blocked with a clear tool error)
 `accept_edits` (writes/edits allowed), `full` (shell allowed as well). Aliases such as
 `bypass_permissions` and `auto` are normalized. All workspace file paths are resolved
 through `resolve_in_workspace`, which canonicalizes paths and rejects traversal (`..`,
-absolute paths) and symlinks escaping the workspace root.
+absolute paths) and symlinks escaping the workspace root. `run_command` uses `bash -lc`
+on Linux/macOS and `cmd /C` on Windows.
 
 ## Incognito chats
 
@@ -166,6 +167,7 @@ absolute paths) and symlinks escaping the workspace root.
 - Chat exposes MCP tools as `mcp__{serverSlug}__{tool}`; the agent routes those names back
   to the owning server and tool.
 - The bundled `Local Tools (Demo)` server is created on first run and starts connected.
+  Its command is `python3` on Linux/macOS and `python` on Windows.
 
 ## Skills
 
@@ -231,5 +233,12 @@ Backend environment variables:
 CLI flags mirror these: `--host`, `--port`/`-p`, `--data-dir`, `--static-dir`,
 `--no-static`, `-V`/`--version`, `-h`/`--help`.
 
-The Flutter app uses `http://127.0.0.1:8787` by default; override at build time with
-`--dart-define=API_BASE_URL=http://host:port`.
+The Flutter app uses `http://127.0.0.1:8787` by default on Windows and Linux (and
+`http://10.0.2.2:8787` on the Android emulator); override at build time with
+`--dart-define=API_BASE_URL=http://host:port`. Standard desktop runners are in
+`frontend/linux/` and `frontend/windows/`; the project can be opened directly in Android
+Studio from the `frontend/` folder.
+
+Windows helpers: `scripts/build-backend.ps1`, `scripts/run-backend.ps1` and
+`scripts/build-frontend.ps1` (PowerShell). Linux helpers: `scripts/build-backend.sh`,
+`scripts/run-backend.sh` and `scripts/build-frontend.sh [linux|windows]`.

@@ -228,7 +228,7 @@ class _ChatComposerState extends State<ChatComposer> {
       };
 
   String _shortPath(String path) {
-    final parts = path.split('/').where((s) => s.isNotEmpty).toList();
+    final parts = path.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).toList();
     if (parts.length <= 2) return path;
     return '…/${parts.sublist(parts.length - 2).join('/')}';
   }
@@ -642,7 +642,7 @@ Future<void> pickAttachmentFile(BuildContext context, AppState state) async {
   if (result == null) return;
   final path = result['path'] as String?;
   if (path == null || path.isEmpty) return;
-  final name = path.split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'file';
+  final name = path.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).lastOrNull ?? 'file';
   state.addAttachment(AttachmentDraft(name: name, path: path, size: (result['size'] as num?)?.toInt() ?? 0));
 }
 

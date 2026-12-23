@@ -992,9 +992,11 @@ fn expand_home(p: &str) -> PathBuf {
     if p.is_empty() || p == "~" {
         return dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
     }
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest);
+    for prefix in ["~/", "~\\"] {
+        if let Some(rest) = p.strip_prefix(prefix) {
+            if let Some(home) = dirs::home_dir() {
+                return home.join(rest);
+            }
         }
     }
     PathBuf::from(p)

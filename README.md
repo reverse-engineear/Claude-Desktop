@@ -4,8 +4,9 @@ A cross-platform desktop client modeled on Claude Desktop, built as a **Flutter*
 app with a **Rust** backend. The backend speaks both the **Anthropic Messages API** and
 **OpenAI-compatible Chat Completions** (OpenAI, Ollama, LM Studio, vLLM, OpenRouter, any
 local server), manages **MCP connectors**, **skills**, **projects**, **conversations**,
-**artifacts**, **memories**, and sandboxed workspace tools. The Linux desktop build is the
-primary tested target.
+**artifacts**, **memories**, and sandboxed workspace tools. The Linux and Windows desktop
+targets are the primary supported builds (the standard Flutter project also keeps the
+Android, iOS, macOS and web runner folders for later use).
 
 The product shape and protocols were derived from a REA (reverse-engineering) pass over
 the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/rea-findings.md).
@@ -48,40 +49,94 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
 | --- | --- | --- | --- |
 | ![](docs/screenshots/home.png) | ![](docs/screenshots/customize-skills.png) | ![](docs/screenshots/customize-connectors.png) | ![](docs/screenshots/customize-models.png) |
 
-## Quickstart (Linux desktop)
+## Build in Android Studio (Windows & Linux desktop)
+
+The repository ships the complete Flutter project in `frontend/`, including the standard
+`windows/`, `linux/`, `android/`, `ios/`, `macos/` and `web/` platform runners, Gradle
+wrapper, analysis options and tests. You can open `frontend/` directly in Android Studio
+with the **Flutter** and **Dart** plugins installed.
 
 Prerequisites:
 
-- Rust toolchain (`cargo`) for the backend.
-- Flutter SDK with Linux desktop enabled, plus `clang`, `cmake`, `ninja-build`,
-  `pkg-config` and GTK 3 development headers for the frontend.
-- Python 3 (for the bundled demo MCP server; optional but seeded by default).
+- **Rust** (`cargo`) for the backend and **Flutter SDK** (3.24+; developed on 3.52/Dart 3.15).
+- **Linux desktop:** `clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev`.
+- **Windows desktop:** Windows 10/11 and Visual Studio 2022 with the
+  **Desktop development with C++** workload (includes CMake and the Windows SDK).
+- **Python 3** (optional, for the seeded demo MCP server; on Windows the backend runs
+  `python`, on Linux/macOS `python3`).
 
-1. **Build and start the backend** (listens on `http://127.0.0.1:8787`):
+Steps:
+
+1. **Start the Rust backend first** (it listens on `http://127.0.0.1:8787`):
+
+   Windows (PowerShell):
+
+   ```powershell
+   .\scripts\build-backend.ps1 --release
+   .\scripts\run-backend.ps1
+   ```
+
+   Linux:
 
    ```bash
    scripts/build-backend.sh --release
    scripts/run-backend.sh
    ```
 
-   Data (SQLite DB + `demo_mcp.py`) defaults to the platform user data directory
-   (`~/.local/share/claude-desktop-clone` on Linux). Use `--data-dir <dir>` or
-   `CLAUDE_CLONE_DATA_DIR` to change it.
+   The backend can also be started from any terminal with
+   `cargo run --release --manifest-path backend/Cargo.toml`.
 
-2. **Build and run the Flutter Linux app** (in another terminal):
+2. **Open `frontend/` in Android Studio** (File → Open → select the `frontend` folder,
+   not the repository root). Wait for pub get / indexing to finish. The Flutter device
+   selector in the toolbar will list **Linux (desktop)** and/or **Windows (desktop)** once
+   the corresponding toolchain is detected.
+
+3. **Select a desktop device and press Run** (▶), or run from a terminal:
 
    ```bash
-   scripts/build-frontend.sh
-   ./frontend/build/linux/$(uname -m)/release/bundle/claude_desktop_clone
+   cd frontend
+   flutter pub get
+   flutter run -d linux      # Linux
+   flutter run -d windows    # Windows
    ```
 
-   The app connects to `http://127.0.0.1:8787` by default. Override at build time with
-   `flutter build linux --release --dart-define=API_BASE_URL=http://host:port`.
+4. **Release builds from the command line:**
 
-3. **Configure an endpoint** — open **Customize → Models & endpoints**. Three endpoints
+   ```bash
+   # Linux
+   scripts/build-frontend.sh
+   # Windows (PowerShell)
+   .\scripts\build-frontend.ps1
+   ```
+
+   Outputs:
+
+   - Linux: `frontend/build/linux/<arch>/release/bundle/claude_desktop_clone`
+   - Windows: `frontend\build\windows\x64\runner\Release\claude_desktop_clone.exe`
+
+   The app connects to `http://127.0.0.1:8787` by default. Point it at another backend at
+   build/run time with `--dart-define=API_BASE_URL=http://host:port` (for example
+   `flutter run -d windows --dart-define=API_BASE_URL=http://127.0.0.1:8787`).
+
+5. **Configure an endpoint** — open **Customize → Models & endpoints**. Three endpoints
    are seeded (Anthropic, OpenAI, local OpenAI-compatible); edit one to add your API key
    or point `base_url` at a local server, press **Test**, and set it as default (or pick a
    model from the composer's model menu). Then start chatting.
+
+If the backend is not running, the app shows a "Cannot reach the backend" screen with a
+**Retry connection** button; start the backend and retry.
+
+> **Platform status:** the Linux desktop build is built and exercised end-to-end in this
+> repository's test environment. The Windows runner and cross-platform Rust code paths
+> (`cmd /C` for `run_command`, `python` for the demo MCP server, Windows path handling) are
+> included and configured, but a Windows binary could not be compiled on the Linux build
+> host. Android files are included for completeness; mobile is not a current target.
+
+### Command-line quickstart (Linux desktop)
+
+Data (SQLite DB + `demo_mcp.py`) defaults to the platform user data directory
+(`~/.local/share/claude-desktop-clone` on Linux, `%APPDATA%\claude-desktop-clone` on
+Windows). Use `--data-dir <dir>` or `CLAUDE_CLONE_DATA_DIR` to change it.
 
 A prebuilt Linux arm64 bundle from the verification run is at
 `frontend/build/linux/arm64/release/bundle/`.
@@ -102,8 +157,8 @@ claude-desktop-clone [--host HOST] [--port PORT] [--data-dir DIR]
 | `RUST_LOG` | — | `info,claude_desktop_clone_backend=debug,tower_http=warn` |
 
 `--no-static` disables serving a static bundle entirely (used when running the desktop
-app). `--static-dir` is only needed if you also want a browser-served frontend; the Linux
-desktop app does not require it.
+app). `--static-dir` is only needed if you also want a browser-served frontend; the
+desktop apps do not require it.
 
 ## Testing
 
@@ -166,12 +221,15 @@ claude-desktop-clone/
 │   │   │                    customize (skills/connectors/models/memories), settings
 │   │   └── widgets/         composer, message_view, markdown_view, sidebar,
 │   │                        workspace_panel, common
-│   ├── linux/               Linux runner (GTK)
+│   ├── linux/               Linux runner (GTK 3, CMake)
+│   ├── windows/             Windows runner (Win32/C++, CMake, Visual Studio)
+│   ├── android/ ios/ macos/ web/   standard Flutter platform runners (not primary targets)
 │   └── test/                widget tests
 ├── scripts/
-│   ├── build-backend.sh     cargo build helper
-│   ├── run-backend.sh       start backend (release if built, else debug)
-│   ├── build-frontend.sh    pub get, analyze, test, flutter build linux --release
+│   ├── build-backend.sh / .ps1   cargo build helper (Bash / PowerShell)
+│   ├── run-backend.sh / .ps1     start backend (release if built, else debug)
+│   ├── build-frontend.sh         pub get, analyze, test, flutter build linux|windows
+│   ├── build-frontend.ps1        Windows PowerShell build (default target: windows)
 │   ├── mock_provider.py     mock Anthropic/OpenAI SSE provider
 │   ├── smoke_test.py        end-to-end API assertions
 │   └── smoke-test.sh        orchestrates mock + backend + restart check
@@ -197,9 +255,11 @@ claude-desktop-clone/
 - **Streaming cancel** — the Stop button in the composer unlocks the UI immediately, but
   the backend finishes (and persists) the in-flight model turn; there is no server-side
   abort endpoint yet.
-- **Web build** — the deliverable is the Linux desktop app; the Flutter web build target
-  was not validated and the backend no longer auto-serves a web bundle (use the desktop
-  bundle or build web yourself with `--static-dir`).
+- **Web build** — the deliverable is the desktop app (Linux verified, Windows configured);
+  the Flutter web build target was not validated and the backend does not auto-serve a
+  web bundle (build web yourself and pass `--static-dir` if needed).
+- **Windows build** — source and runner files target Windows desktop, but the Windows
+  binary is not compiled/tested in this Linux-only build environment.
 - **Incognito and tools** — incognito conversations never touch SQLite, but built-in tools
   still run normally, so an incognito turn that explicitly calls `remember` will save a
   memory if memory is enabled. The UI hides the memory toggle for incognito drafts.

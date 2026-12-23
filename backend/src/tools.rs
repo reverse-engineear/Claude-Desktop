@@ -429,13 +429,19 @@ pub async fn run_builtin(name: &str, input: &Value, ctx: &ToolContext<'_>) -> st
             let rel = input.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
             let cwd = resolve_in_workspace(&root, rel).unwrap_or(root.clone());
             let timeout_s = input.get("timeout_seconds").and_then(|v| v.as_u64()).unwrap_or(60).clamp(1, 120);
+            // Use the platform shell: cmd.exe on Windows, bash elsewhere.
+            let mut shell = if cfg!(windows) {
+                let mut c = tokio::process::Command::new("cmd");
+                c.arg("/C").arg(command);
+                c
+            } else {
+                let mut c = tokio::process::Command::new("bash");
+                c.arg("-lc").arg(command);
+                c
+            };
             let output = tokio::time::timeout(
                 Duration::from_secs(timeout_s),
-                tokio::process::Command::new("bash")
-                    .arg("-lc")
-                    .arg(command)
-                    .current_dir(&cwd)
-                    .output(),
+                shell.current_dir(&cwd).output(),
             )
             .await
             .map_err(|_| format!("Command timed out after {timeout_s}s"))?
