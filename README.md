@@ -4,9 +4,10 @@ A cross-platform desktop client modeled on Claude Desktop, built as a **Flutter*
 app with a **Rust** backend. The backend speaks both the **Anthropic Messages API** and
 **OpenAI-compatible Chat Completions** (OpenAI, Ollama, LM Studio, vLLM, OpenRouter, any
 local server), manages **MCP connectors**, **skills**, **projects**, **conversations**,
-**artifacts**, **memories**, and sandboxed workspace tools. The Linux and Windows desktop
-targets are the primary supported builds (the standard Flutter project also keeps the
-Android, iOS, macOS and web runner folders for later use).
+**artifacts**, **memories**, and sandboxed workspace tools. **Windows and Linux** desktop
+are the only targets: the Flutter project is generated with
+`flutter create --platforms=linux,windows` and ships only the `frontend/linux/` and
+`frontend/windows/` platform runners.
 
 The product shape and protocols were derived from a REA (reverse-engineering) pass over
 the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/rea-findings.md).
@@ -59,10 +60,11 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
 
 ## Build in Android Studio (Windows & Linux desktop)
 
-The repository ships the complete Flutter project in `frontend/`, including the standard
-`windows/`, `linux/`, `android/`, `ios/`, `macos/` and `web/` platform runners, Gradle
-wrapper, analysis options and tests. You can open `frontend/` directly in Android Studio
-with the **Flutter** and **Dart** plugins installed.
+The repository ships the complete Flutter project in `frontend/`, including the
+`windows/` and `linux/` desktop platform runners (generated with
+`flutter create --platforms=linux,windows`), analysis options and tests. You can open
+`frontend/` directly in Android Studio with the **Flutter** and **Dart** plugins
+installed.
 
 Prerequisites:
 
@@ -140,7 +142,8 @@ If the backend is not running, the app shows a "Cannot reach the backend" screen
 > repository's test environment. The Windows runner and cross-platform Rust code paths
 > (`cmd /C` for `run_command`, `python` for the demo MCP server, Windows path handling) are
 > included and configured, but a Windows binary could not be compiled on the Linux build
-> host. Android files are included for completeness; mobile is not a current target.
+> host. Only Windows and Linux desktop platforms are included (no Android, iOS, macOS or
+> web runners).
 
 ### Command-line quickstart (Linux desktop)
 
@@ -338,9 +341,8 @@ claude-desktop-clone/
 │   │   │                    customize (skills/connectors/models/memories), settings
 │   │   └── widgets/         composer, message_view, markdown_view, sidebar,
 │   │                        workspace_panel, common
-│   ├── linux/               Linux runner (GTK 3, CMake)
-│   ├── windows/             Windows runner (Win32/C++, CMake, Visual Studio)
-│   ├── android/ ios/ macos/ web/   standard Flutter platform runners (not primary targets)
+│   ├── linux/               Linux runner (GTK 3, CMake; flutter create --platforms=linux)
+│   ├── windows/             Windows runner (Win32/C++, CMake; flutter create --platforms=windows)
 │   └── test/                widget tests
 ├── scripts/
 │   ├── build-backend.sh / .ps1   cargo build helper (Bash / PowerShell)
@@ -376,12 +378,12 @@ claude-desktop-clone/
 
 ## Known limitations
 
-- **Streaming cancel** — the Stop button in the composer unlocks the UI immediately, but
-  the backend finishes (and persists) the in-flight model turn; there is no server-side
-  abort endpoint yet.
-- **Web build** — the deliverable is the desktop app (Linux verified, Windows configured);
-  the Flutter web build target was not validated and the backend does not auto-serve a
-  web bundle (build web yourself and pass `--static-dir` if needed).
+- **Streaming cancel** — the Stop button aborts the in-flight provider stream and keeps
+  partial output; a built-in tool already executing (for example a long `run_command`)
+  may finish before the turn stops.
+- **Platform scope** — Windows and Linux desktop only (generated with
+  `flutter create --platforms=linux,windows`); Android, iOS, macOS and web runners are not
+  included.
 - **Windows build** — source and runner files target Windows desktop, but the Windows
   binary is not compiled/tested in this Linux-only build environment.
 - **Incognito and tools** — incognito conversations never touch SQLite, but built-in tools

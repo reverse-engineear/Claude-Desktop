@@ -5,9 +5,9 @@ The clone is split into two processes:
 - **Backend** — Rust (`axum` + `tokio` + `rusqlite` + `reqwest`): owns persistence, provider
   streaming, the agent/tool loop, MCP connections, skills, attachments, the filesystem
   browser and the local HTTP/SSE/WebSocket API.
-- **Frontend** — Flutter desktop app (Linux target; the same code builds for Windows/macOS
-  and Flutter-supported platforms): owns all presentation and talks to the backend over
-  HTTP + SSE.
+- **Frontend** — Flutter desktop app (Windows and Linux targets, generated with
+  `flutter create --platforms=linux,windows`): owns all presentation and talks to the
+  backend over HTTP + SSE.
 
 ```
 ┌──────────────────────────── Flutter desktop app ────────────────────────────┐
@@ -284,10 +284,10 @@ Backend environment variables:
 CLI flags mirror these: `--host`, `--port`/`-p`, `--data-dir`, `--static-dir`,
 `--no-static`, `-V`/`--version`, `-h`/`--help`.
 
-The Flutter app uses `http://127.0.0.1:8787` by default on Windows and Linux (and
-`http://10.0.2.2:8787` on the Android emulator); override at build time with
-`--dart-define=API_BASE_URL=http://host:port`. Standard desktop runners are in
-`frontend/linux/` and `frontend/windows/`; the project can be opened directly in Android
+The Flutter app uses `http://127.0.0.1:8787` by default on Windows and Linux; override at
+build time with `--dart-define=API_BASE_URL=http://host:port`. The platform runners are
+`frontend/linux/` and `frontend/windows/` (created with
+`flutter create --platforms=linux,windows`); the project can be opened directly in Android
 Studio from the `frontend/` folder.
 
 Windows helpers: `scripts/build-backend.ps1`, `scripts/run-backend.ps1` and
