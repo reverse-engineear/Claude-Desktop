@@ -45,6 +45,9 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
   conversation list, gone after restart.
 - **Persistence** — SQLite (WAL) in the data directory; conversations, messages, settings,
   endpoints, skills, MCP configs, projects and memories survive restarts.
+- **Chat management** — server-side **Stop** aborts streaming mid-turn and keeps partial
+  output, conversation **search** across titles and message content, regenerate, Markdown
+  export, projects, artifacts and incognito chats.
 - **Warm light/dark UI** — collapsible sidebar, keyboard shortcuts (`Ctrl/Cmd+K`, `B`,
   `,`, `Esc`), Enter to send / Shift+Enter newline, settings screen, responsive layout.
 
@@ -63,7 +66,9 @@ with the **Flutter** and **Dart** plugins installed.
 
 Prerequisites:
 
-- **Rust** (`cargo`) for the backend and **Flutter SDK** (3.24+; developed on 3.52/Dart 3.15).
+- **Rust** (`cargo`) for the backend and **Flutter SDK** (3.47+ / Dart 3.13+, required by
+  the resolved `material_ui` 1.14 dependency; developed on 3.52/Dart 3.15 and CI tracks
+  stable).
 - **Linux desktop:** `clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev`.
 - **Windows desktop:** Windows 10/11 and Visual Studio 2022 with the
   **Desktop development with C++** workload (includes CMake and the Windows SDK).
@@ -146,6 +151,41 @@ Windows). Use `--data-dir <dir>` or `CLAUDE_CLONE_DATA_DIR` to change it.
 A prebuilt Linux arm64 bundle from the verification run is at
 `frontend/build/linux/arm64/release/bundle/`.
 
+## Packaging & releases
+
+Build self-contained desktop packages that bundle the Rust backend and Flutter app with a
+launcher, data directory handling and cleanup on exit. See
+[`docs/packaging.md`](docs/packaging.md) for prerequisites, layout and installer details.
+
+```bash
+# Linux: dist/claude-desktop-clone-linux-<arch>.tar.gz
+scripts/package-linux.sh                 # full release build
+scripts/package-linux.sh --skip-build    # repackage existing release artifacts
+scripts/package-linux.sh --skip-build --deb   # also build a .deb (needs dpkg-deb)
+```
+
+```powershell
+# Windows: dist\claude-desktop-clone-windows-<arch>\ and .zip
+.\scripts\package-windows.ps1
+.\scripts\package-windows.ps1 -SkipBuild
+# Optional Inno Setup installer after packaging:
+ISCC.exe scripts\package-windows.iss
+```
+
+Linux packages include `bin/claude-desktop-clone` (backend),
+`bin/claude-desktop-clone-backend`, `frontend/` (Flutter bundle), `start.sh` and a
+`.desktop` entry. `start.sh` stores data in
+`${XDG_DATA_HOME:-$HOME/.local/share}/claude-desktop-clone` and manages the backend
+process. Windows packages include `frontend\` (Flutter Release files),
+`bin\claude-desktop-clone-backend.exe`, `start.ps1` / `start.cmd`, and default the data
+directory to `%APPDATA%\claude-desktop-clone`.
+
+Packaged builds and the Inno Setup installer are **unsigned** unless you configure
+signing (Authenticode/SignTool or Linux package signing), so SmartScreen or package
+signature warnings may appear. Linux packaging was verified on this host; the Windows
+scripts and Windows CI job are written for Windows but not executed in this Linux
+environment.
+
 ## Computer use (MCP)
 
 The bundled **Computer Use** connector is seeded on first run as a stdio MCP server
@@ -192,13 +232,15 @@ Safety and platform notes:
 - **Windows:** Win32 via ctypes (GDI capture, SendInput/keybd_event, EnumWindows,
   clipboard, classic menu bar). The Windows path is implemented but was not executable in
   the Linux test environment.
-- **Limitations vs. Claude Desktop's native computer use:** screenshots show the whole
-  desktop (no allowlist masking at the compositor); `app_*` tools bring the target window
-  to the foreground rather than acting in the background; app element lists are
-  window/child-window based rather than full platform accessibility trees (macOS AX /
-  Windows UIA); `app_menu` only reads classic Win32 menus; multi-monitor switching is
-  primary-display only; typing non-ASCII text is limited on X11 by the keyboard layout.
-  This is an independent implementation, not Anthropic's native helper.
+- **Limitations vs. Claude Desktop's native computer use:** non-granted windows are
+  masked with solid rectangles rather than filtered at the compositor (the desktop
+  background remains); `app_*` tools bring the target window to the foreground rather than
+  acting in the background; app element lists are coarse (window + child windows, not
+  full platform accessibility trees such as macOS AX / Windows UIA); `app_menu` only reads
+  classic Win32 menus; display switching is best-effort (XRandR on Linux / monitor
+  enumeration on Windows, falling back to the primary display); Linux clipboard requires
+  `xclip`/`xsel`; Unicode typing on X11 uses a temporary keycode remap that can fail on
+  unusual layouts. This is an independent implementation, not Anthropic's native helper.
 
 ### Backend CLI and environment
 
@@ -231,7 +273,7 @@ cd frontend && flutter analyze && flutter test
 # End-to-end smoke test: mock provider + fresh backend + full API/tool/incognito/restart checks
 bash scripts/smoke-test.sh
 
-# Computer Use MCP E2E test (starts its own Xvfb on Linux; 29 checks)
+# Computer Use MCP E2E test (starts its own Xvfb on Linux; 41 checks)
 python3 scripts/test_computer_use.py
 ```
 
@@ -241,6 +283,18 @@ provider types, tool calls (`remember`, `write_file`, MCP `echo`/`calculate`), t
 blocks, artifact extraction, projects, skills, incognito isolation, workspace permissions,
 and persistence across a backend restart. The full log of the last verified run was 85
 checks before restart + 6 checks after restart, all passing.
+
+### Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes and pull requests:
+
+- **Linux (`ubuntu-latest`)** — `cargo test --test core`, backend release build,
+  `flutter pub get`/`analyze`/`test`, `flutter build linux --release`,
+  `bash scripts/smoke-test.sh`, and `python3 scripts/test_computer_use.py` (with Xvfb and
+  the GTK/X11 apt dependencies installed).
+- **Windows (`windows-latest`)** — `cargo test --test core`,
+  `flutter pub get`/`analyze`/`test`, and `flutter build windows --release` using the
+  PowerShell shell.
 
 ### Manual GUI test without a display
 
@@ -293,13 +347,18 @@ claude-desktop-clone/
 │   ├── run-backend.sh / .ps1     start backend (release if built, else debug)
 │   ├── build-frontend.sh         pub get, analyze, test, flutter build linux|windows
 │   ├── build-frontend.ps1        Windows PowerShell build (default target: windows)
+│   ├── package-linux.sh     Linux tar.gz (+ optional .deb) packager
+│   ├── package-windows.ps1  Windows portable zip packager
+│   ├── package-windows.iss  optional Inno Setup installer template
 │   ├── mock_provider.py     mock Anthropic/OpenAI SSE provider
 │   ├── smoke_test.py        end-to-end API assertions
 │   ├── smoke-test.sh        orchestrates mock + backend + restart check
 │   ├── test_computer_use.py Computer Use MCP E2E test (uses Xvfb on Linux)
+├── .github/workflows/ci.yml  Linux + Windows CI (tests, builds, smoke, computer use)
 ├── docs/
 │   ├── architecture.md      module map, chat/tool loop, storage, frontend state
 │   ├── api.md               all HTTP routes, SSE/WS chat protocol, tool list
+│   ├── packaging.md         Linux/Windows packaging, installers, CI, releases
 │   ├── rea-findings.md      REA method, evidence, coverage, findings, adoption
 │   ├── rea/                 raw REA evidence bundles and summaries
 │   └── screenshots/         screenshots captured from the Linux build under Xvfb
@@ -311,6 +370,7 @@ claude-desktop-clone/
 
 - [`docs/architecture.md`](docs/architecture.md) — system design and data flow
 - [`docs/api.md`](docs/api.md) — complete API, SSE/WS event protocol, tool reference
+- [`docs/packaging.md`](docs/packaging.md) — Linux/Windows packaging, Inno Setup, CI, releases
 - [`docs/rea-findings.md`](docs/rea-findings.md) — what REA found in Claude Desktop and
   how the clone maps to it
 
@@ -335,10 +395,13 @@ claude-desktop-clone/
   remote MCP servers and MCP sampling/elicitation are not.
 - **Computer use** — works on Linux X11/XWayland (verified end-to-end under Xvfb: MCP
   tools, mock tool loop, image persistence, chat rendering, real click/type into the
-  Flutter app) and is implemented for Windows Win32 via ctypes (not runnable in this
-  Linux environment). Compared with Claude Desktop's native helper it lacks compositor
-  allowlist masking, background app control (app_* foregrounds the window), full
-  accessibility trees, Linux app menus, and multi-monitor switching; non-ASCII typing on
-  X11 is layout-limited.
+  Flutter app, allowlist window masking, Unicode typing) and is implemented for Windows
+  Win32 via ctypes (not runnable in this Linux environment). Compared with Claude
+  Desktop's native helper it lacks compositor-level filtering (window rectangles are
+  masked instead), true background app control (app_* foregrounds the window), full
+  accessibility trees, and Linux app menus; display switching is best-effort.
+- **Unsigned builds** — packaged Linux/Windows artifacts and the Inno Setup installer are
+  unsigned unless you configure signing; users may see SmartScreen or package signature
+  warnings.
 - **Not affiliated with Anthropic.** No official binaries, fonts, or assets are bundled or
   required at runtime; `reference/` contains the downloaded package only as analysis input.

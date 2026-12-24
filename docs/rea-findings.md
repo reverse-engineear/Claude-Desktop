@@ -26,7 +26,8 @@ All REA output lives in `docs/rea/`:
 | Artifact | Purpose |
 | --- | --- |
 | `docs/rea/targeted.out` | Compact JSON summary of the completed targeted analysis (21 KB) — committed |
-| `docs/rea/targeted.json` | Full evidence bundle returned by REA (112 MB) — kept locally, excluded from git (exceeds GitHub's 100 MB file limit) |
+| `docs/rea/targeted.json` | Full evidence bundle returned by REA (112 MB, ~20 MB gzip) — the gzip copy is committed as `docs/rea/targeted.json.gz`; the uncompressed file stays local due to GitHub's 100 MB per-file limit |
+| `docs/rea/targeted.json.gz` | Gzip-compressed full evidence bundle (committed for auditability) — `gzip -dc docs/rea/targeted.json.gz > targeted.json` to restore |
 | `docs/rea/targeted.err` | REA run diagnostics — committed |
 | `docs/rea/app-summary.out` | Large exploratory run output (98 MB), later superseded by the targeted run — kept locally, excluded from git |
 | `docs/rea/app-summary.err` | Exploratory run diagnostics — committed |
@@ -180,7 +181,7 @@ remote model lists via discovery for both Anthropic and OpenAI-compatible endpoi
 | Seven bundled skills | Seeded skills + skill editor/import, composer picker, automatic skill injection and `load_skill` |
 | Separate artifact windows/libs | Derived artifacts list/detail, copy, open source chat; code blocks styled in chat |
 | Code tab, diffs, local execution consent | Code/Cowork modes, workspace picker, sandboxed file tools, `run_command` behind permission modes |
-| Computer use / `@ant/computer-use-mcp` | Bundled `Computer Use` MCP server with 42 tools (screenshots as images, mouse/keyboard/clipboard, batch, apps, access allowlist, full-control requests); opt-in setting + full-access chat gating; image tool results persisted and rendered in chat. Linux X11 tested; Windows Win32 implemented. See limitations in README (no compositor allowlist masking, no background AX control, app_menu Windows-only). |
+| Computer use / `@ant/computer-use-mcp` | Bundled `Computer Use` MCP server with 42 tools (screenshots as images, zoom, mouse/keyboard/clipboard, batch, apps, access allowlist, full-control requests, display switching, Linux Unicode typing); opt-in setting + full-access chat gating; allowlist window masking; image tool results persisted and rendered in chat. Linux X11 tested; Windows Win32 implemented. See limitations in README (rect masks instead of compositor filtering, foreground app_* control rather than background AX, app_menu Windows-only). |
 | Connectors / computer use / browser tools | MCP connectors plus built-in `fetch_url` and workspace tools |
 | Streaming answers, extended thinking | SSE streaming with text/thinking/tool delta events and effort levels |
 | Incognito / temporary chats | In-memory incognito conversations that never touch SQLite |

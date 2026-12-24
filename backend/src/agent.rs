@@ -8,9 +8,24 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub type EventTx = UnboundedSender<ChatEvent>;
+
+struct CancelGuard {
+    state: AppState,
+    conv_id: String,
+    token: Arc<AtomicBool>,
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        self.token.store(false, Ordering::SeqCst);
+        self.state.clear_cancellation(&self.conv_id);
+    }
+}
 
 pub fn emit(tx: &EventTx, kind: &str, data: Value) {
     let _ = tx.send(event(kind, data));
@@ -483,6 +498,8 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
     };
     let conv_id = conv.id.clone();
     emit(&tx, "conversation", json!({"conversation": conv}));
+    let cancel_token = state.begin_turn_cancellation(&conv_id);
+    let _cancel_guard = CancelGuard { state: state.clone(), conv_id: conv_id.clone(), token: cancel_token.clone() };
 
     let mut history: Vec<Message> = if incognito {
         existing_inc.as_ref().map(|c| c.messages.clone()).unwrap_or_default()
@@ -659,7 +676,12 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
 
     // ----- model / tool loop -----
     const MAX_ITERATIONS: usize = 8;
+    let mut cancelled = false;
     for iteration in 0..MAX_ITERATIONS {
+        if cancel_token.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         emit(&tx, "message_start", json!({"role": "assistant", "iteration": iteration}));
         let turn = providers::stream_turn(
             &state.http,
@@ -670,15 +692,43 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
             &provider_tools,
             thinking,
             &effort,
+            cancel_token.clone(),
             &on_event,
         )
         .await?;
 
+        let turn_cancelled = turn.stop_reason == "cancelled" || cancel_token.load(Ordering::SeqCst);
         let mut blocks: Vec<Block> = turn
             .blocks
             .into_iter()
             .filter(|b| !matches!(b, Block::Text { text, .. } if text.is_empty()))
             .collect();
+        if turn_cancelled {
+            if !blocks.is_empty() {
+                let saved = if incognito {
+                    Message {
+                        id: new_id("msg"),
+                        conversation_id: conv_id.clone(),
+                        role: "assistant".into(),
+                        blocks: blocks.clone(),
+                        endpoint_id: Some(endpoint.id.clone()),
+                        model: Some(model.clone()),
+                        created_at: now(),
+                    }
+                } else {
+                    state.db.add_message(&conv_id, "assistant", &blocks, Some(&endpoint.id), Some(&model))?
+                };
+                history.push(saved.clone());
+                persist_incognito(&state, &conv, &history);
+                emit(
+                    &tx,
+                    "message",
+                    json!({"message": saved, "stop_reason": "cancelled", "usage": turn.usage}),
+                );
+            }
+            cancelled = true;
+            break;
+        }
         if blocks.is_empty() {
             blocks.push(Block::text("(The model returned an empty response.)"));
         }
@@ -727,6 +777,10 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
         };
         let mut result_blocks = Vec::new();
         for (id, name, input) in tool_uses {
+            if cancel_token.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
+            }
             emit(&tx, "tool_exec_start", json!({"id": id, "name": name, "input": input}));
             let (output, is_error) = match execute_tool(&state, &ctx, &builtin_names, &mcp_bindings, &name, &input).await {
                 Ok(o) => (o, false),
@@ -740,29 +794,45 @@ async fn run_chat_inner(state: AppState, req: ChatRequest, tx: EventTx) -> Resul
             }
             emit(&tx, "tool_result", result_event);
             result_blocks.push(Block::ToolResult { tool_use_id: id, name, content, is_error, images });
-        }
-        let tool_msg = if incognito {
-            Message {
-                id: new_id("msg"),
-                conversation_id: conv_id.clone(),
-                role: "tool".into(),
-                blocks: result_blocks,
-                endpoint_id: None,
-                model: None,
-                created_at: now(),
+            if cancel_token.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
             }
-        } else {
-            state.db.add_message(&conv_id, "tool", &result_blocks, None, None)?
-        };
-        history.push(tool_msg.clone());
-        persist_incognito(&state, &conv, &history);
-        emit(&tx, "message", json!({"message": tool_msg}));
+        }
+        if !result_blocks.is_empty() {
+            let tool_msg = if incognito {
+                Message {
+                    id: new_id("msg"),
+                    conversation_id: conv_id.clone(),
+                    role: "tool".into(),
+                    blocks: result_blocks,
+                    endpoint_id: None,
+                    model: None,
+                    created_at: now(),
+                }
+            } else {
+                state.db.add_message(&conv_id, "tool", &result_blocks, None, None)?
+            };
+            history.push(tool_msg.clone());
+            persist_incognito(&state, &conv, &history);
+            emit(&tx, "message", json!({"message": tool_msg}));
+        }
+        if cancelled {
+            break;
+        }
     }
 
+    if cancelled {
+        if incognito {
+            persist_incognito(&state, &conv, &history);
+        }
+        emit(&tx, "done", json!({"conversation_id": conv_id, "title": conv.title, "cancelled": true}));
+        return Ok(());
+    }
     if incognito {
         // Refresh the stored conversation metadata (message count etc. is derived by the client).
         persist_incognito(&state, &conv, &history);
     }
-    emit(&tx, "done", json!({"conversation_id": conv_id, "title": conv.title}));
+    emit(&tx, "done", json!({"conversation_id": conv_id, "title": conv.title, "cancelled": false}));
     Ok(())
 }

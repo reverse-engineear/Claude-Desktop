@@ -6,12 +6,14 @@ use axum::{Json, Router};
 use claude_clone_backend::agent;
 use claude_clone_backend::db::{extract_fenced_blocks, normalize_provider, Db};
 use claude_clone_backend::models::*;
-use claude_clone_backend::state::AppState;
+use claude_clone_backend::state::{AppState, IncognitoChat};
 use claude_clone_backend::tools::{builtin_tools, html_to_text, resolve_in_workspace};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("claude-clone-test-{name}-{}", uuid::Uuid::new_v4().simple()));
@@ -594,4 +596,445 @@ fn seed_installs_computer_use_mcp_server_disabled_by_default() {
     assert!(content.contains("def tool_screenshot"));
     assert!(content.contains("request_access"));
     assert!(content.contains("app_screenshot"));
+}
+
+// ---------------------------------------------------------------------------
+// Cancellation and search tests
+// ---------------------------------------------------------------------------
+
+async fn mock_anthropic_slow() -> impl IntoResponse {
+    let events = vec![
+        sse(json!({"type": "message_start", "message": {"id": "msg_slow", "model": "mock", "usage": {"input_tokens": 10, "output_tokens": 1}}})),
+        sse(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})),
+        sse(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Partial "}})),
+        sse(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "answer"}})),
+        sse(json!({"type": "content_block_stop", "index": 0})),
+        sse(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_slow", "name": "remember", "input": {}}})),
+        sse(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"content\":\"should not run\"}"}})),
+        sse(json!({"type": "content_block_stop", "index": 1})),
+        sse(json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 9}})),
+        sse(json!({"type": "message_stop"})),
+    ];
+    let stream = futures_util::stream::unfold((0usize, events), |(idx, events)| async move {
+        if idx >= events.len() {
+            return None;
+        }
+        if idx > 0 {
+            tokio::time::sleep(Duration::from_millis(140)).await;
+        }
+        let chunk = bytes::Bytes::from(events[idx].clone());
+        Some((Ok::<_, std::io::Error>(chunk), (idx + 1, events)))
+    });
+    ([(header::CONTENT_TYPE, "text/event-stream")], axum::body::Body::from_stream(stream))
+}
+
+async fn spawn_slow_mock() -> String {
+    let app = Router::new().route("/v1/messages", post(mock_anthropic_slow));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    format!("http://{addr}")
+}
+
+async fn spawn_api(state: AppState) -> String {
+    let app = claude_clone_backend::api::router(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{addr}")
+}
+
+fn configure_anthropic_endpoint(state: &AppState, base: &str) -> Endpoint {
+    let endpoints = state.db.list_endpoints().unwrap();
+    let anthropic = endpoints.iter().find(|e| e.provider == "anthropic").unwrap().clone();
+    state
+        .db
+        .update_endpoint(
+            &anthropic.id,
+            &EndpointInput {
+                name: anthropic.name.clone(),
+                provider: "anthropic".into(),
+                base_url: base.to_string(),
+                api_key: Some("test-key".into()),
+                models: Some(vec!["claude-opus-5-6".into()]),
+                default_model: Some("claude-opus-5-6".into()),
+                headers: None,
+            },
+        )
+        .unwrap()
+}
+
+fn base_chat_request(ep_id: &str) -> ChatRequest {
+    ChatRequest {
+        conversation_id: None,
+        project_id: None,
+        endpoint_id: Some(ep_id.to_string()),
+        model: Some("claude-opus-5-6".into()),
+        message: "Tell me something long".into(),
+        attachments: vec![],
+        skill_ids: vec![],
+        mcp_server_ids: Some(vec![]),
+        effort: Some("medium".into()),
+        thinking: Some(false),
+        incognito: Some(false),
+        mode: Some("chat".into()),
+        workspace_path: None,
+        permission_mode: None,
+        title: None,
+    }
+}
+
+#[test]
+fn cancellation_state_can_be_requested_checked_and_cleared() {
+    let state = AppState::new(temp_dir("cancel-state")).unwrap();
+    let id = "conv_cancel_state";
+    assert!(!state.is_cancelled(id));
+    state.cancel_conversation(id);
+    assert!(state.is_cancelled(id));
+    // Starting a new turn clears stale cancellation flags.
+    let token = state.begin_turn_cancellation(id);
+    assert!(!token.load(Ordering::SeqCst));
+    assert!(!state.is_cancelled(id));
+    state.cancel_conversation(id);
+    assert!(token.load(Ordering::SeqCst));
+    assert!(state.is_cancelled(id));
+    state.clear_cancellation(id);
+    assert!(!state.is_cancelled(id));
+    assert!(!token.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_mid_stream_persists_partial_and_emits_cancelled_done() {
+    let base = spawn_slow_mock().await;
+    let state = AppState::new(temp_dir("cancel-mid-stream")).unwrap();
+    let ep = configure_anthropic_endpoint(&state, &base);
+    let conv = state
+        .db
+        .create_conversation(
+            &ConversationCreate {
+                title: Some("Cancel me".into()),
+                project_id: None,
+                endpoint_id: Some(ep.id.clone()),
+                model: Some("claude-opus-5-6".into()),
+                system_prompt: None,
+                incognito: false,
+                mode: Some("chat".into()),
+                workspace_path: None,
+                permission_mode: None,
+                effort: None,
+                thinking: Some(false),
+            },
+            &ep.id,
+            "claude-opus-5-6",
+            "medium",
+        )
+        .unwrap();
+    let conv_id = conv.id.clone();
+    let req = ChatRequest { conversation_id: Some(conv_id.clone()), ..base_chat_request(&ep.id) };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ChatEvent>();
+    let st = state.clone();
+    tokio::spawn(async move {
+        agent::run_chat(st, req, tx).await;
+    });
+
+    let mut events = Vec::new();
+    let mut cancel_sent = false;
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("timed out waiting for chat event");
+        let Some(ev) = next else { break };
+        if !cancel_sent && ev.event_type == "tool_start" {
+            state.cancel_conversation(&conv_id);
+            cancel_sent = true;
+        }
+        let terminal = ev.event_type == "done" || ev.event_type == "error";
+        events.push(ev);
+        if terminal {
+            break;
+        }
+    }
+    assert!(cancel_sent, "tool_start event never arrived to trigger cancellation");
+
+    let kinds: Vec<&str> = events.iter().map(|e| e.event_type.as_str()).collect();
+    assert!(!kinds.contains(&"error"), "cancelled turn must not error: {:?}", events.iter().find(|e| e.event_type == "error").map(|e| e.data.clone()));
+    assert!(!kinds.contains(&"tool_exec_start"), "tools must not execute after cancellation: {kinds:?}");
+    let done = events.iter().find(|e| e.event_type == "done").expect("missing done event");
+    assert_eq!(done.data["cancelled"], json!(true));
+    assert_eq!(done.data["conversation_id"], json!(conv_id));
+    assert!(done.data["title"].as_str().is_some());
+    let partial_msg_event = events.iter().find(|e| e.event_type == "message" && e.data["stop_reason"] == "cancelled");
+    assert!(partial_msg_event.is_some(), "expected a partial assistant message event with stop_reason cancelled");
+
+    // Partial assistant content persisted, including the unfinished tool_use block.
+    let detail = state.db.conversation_detail(&conv_id).unwrap().unwrap();
+    let assistant = detail.messages.iter().rev().find(|m| m.role == "assistant").expect("partial assistant message should be persisted");
+    assert!(
+        assistant.blocks.iter().any(|b| matches!(b, Block::Text { text, .. } if text.contains("Partial"))),
+        "partial text missing: {:?}",
+        assistant.blocks
+    );
+    assert!(
+        assistant.blocks.iter().any(|b| matches!(b, Block::ToolUse { name, .. } if name == "remember")),
+        "partial tool_use block missing: {:?}",
+        assistant.blocks
+    );
+    // The tool was not executed and cancellation state was cleared at turn end.
+    assert!(state.db.list_memories().unwrap().is_empty(), "remember tool must not have executed");
+    assert!(!state.is_cancelled(&conv_id), "cancellation flag should be cleared after the turn");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_mid_stream_works_for_incognito_conversations() {
+    let base = spawn_slow_mock().await;
+    let state = AppState::new(temp_dir("cancel-incognito")).unwrap();
+    let ep = configure_anthropic_endpoint(&state, &base);
+    let req = ChatRequest { incognito: Some(true), ..base_chat_request(&ep.id) };
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ChatEvent>();
+    let st = state.clone();
+    tokio::spawn(async move {
+        agent::run_chat(st, req, tx).await;
+    });
+
+    let mut events = Vec::new();
+    let mut conv_id: Option<String> = None;
+    let mut cancel_sent = false;
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("timed out waiting for incognito chat event");
+        let Some(ev) = next else { break };
+        if ev.event_type == "conversation" {
+            conv_id = ev.data["conversation"]["id"].as_str().map(|s| s.to_string());
+        }
+        if !cancel_sent && ev.event_type == "delta" {
+            if let Some(id) = &conv_id {
+                state.cancel_conversation(id);
+                cancel_sent = true;
+            }
+        }
+        let terminal = ev.event_type == "done" || ev.event_type == "error";
+        events.push(ev);
+        if terminal {
+            break;
+        }
+    }
+    let conv_id = conv_id.expect("missing conversation event");
+    assert!(cancel_sent, "delta event never arrived to trigger cancellation");
+    let kinds: Vec<&str> = events.iter().map(|e| e.event_type.as_str()).collect();
+    assert!(!kinds.contains(&"error"), "cancelled incognito turn must not error: {:?}", events.iter().find(|e| e.event_type == "error").map(|e| e.data.clone()));
+    assert!(!kinds.contains(&"tool_exec_start"), "tools must not execute after cancellation: {kinds:?}");
+    let done = events.iter().find(|e| e.event_type == "done").expect("missing done event");
+    assert_eq!(done.data["cancelled"], json!(true));
+    assert_eq!(done.data["conversation_id"], json!(conv_id));
+
+    let chat = state.get_incognito(&conv_id).expect("incognito chat should exist in memory");
+    let assistant = chat.messages.iter().rev().find(|m| m.role == "assistant").expect("partial incognito assistant message should be persisted in memory");
+    assert!(
+        assistant.blocks.iter().any(|b| matches!(b, Block::Text { text, .. } if text.contains("Partial"))),
+        "partial incognito text missing: {:?}",
+        assistant.blocks
+    );
+    assert!(state.db.get_conversation(&conv_id).unwrap().is_none(), "incognito turn must not touch SQLite");
+    assert!(state.db.list_memories().unwrap().is_empty());
+    assert!(!state.is_cancelled(&conv_id));
+}
+
+#[test]
+fn conversation_search_matches_title_and_message_content_with_filters() {
+    let state = AppState::new(temp_dir("search-db")).unwrap();
+    let db = &state.db;
+    let ep = db.list_endpoints().unwrap().into_iter().next().unwrap();
+    let project_a = db.create_project(&ProjectInput { name: "Project A".into(), description: String::new(), instructions: String::new() }).unwrap();
+    let project_b = db.create_project(&ProjectInput { name: "Project B".into(), description: String::new(), instructions: String::new() }).unwrap();
+    let make_conv = |title: &str, project_id: Option<String>, mode: &str, incognito: bool| {
+        db.create_conversation(
+            &ConversationCreate {
+                title: Some(title.into()),
+                project_id,
+                endpoint_id: Some(ep.id.clone()),
+                model: Some("model-a".into()),
+                system_prompt: None,
+                incognito,
+                mode: Some(mode.into()),
+                workspace_path: None,
+                permission_mode: None,
+                effort: None,
+                thinking: None,
+            },
+            &ep.id,
+            "model-a",
+            "medium",
+        )
+        .unwrap()
+    };
+    let c_rust = make_conv("Rust Learning Notes", Some(project_a.id.clone()), "chat", false);
+    let c_recipe = make_conv("Dinner Ideas", Some(project_a.id.clone()), "code", false);
+    let c_widget = make_conv("Widget Design", Some(project_b.id.clone()), "chat", false);
+    let c_secret = make_conv("Secret Otter Plans", None, "chat", true);
+
+    db.add_message(&c_rust.id, "user", &[Block::text("Explain the borrow checker in Rust")], None, None).unwrap();
+    db.add_message(&c_recipe.id, "user", &[Block::text("I want pasta with Saffron sauce")], None, None).unwrap();
+    db.add_message(&c_recipe.id, "assistant", &[Block::Thinking { thinking: "Maybe add garlic and a pinch of saffron".into(), signature: None }], None, None).unwrap();
+    db.add_message(&c_widget.id, "user", &[Block::text("Draw a blue widget")], None, None).unwrap();
+    db.add_message(&c_secret.id, "user", &[Block::text("Hidden otter mentions")], None, None).unwrap();
+
+    let ids = |v: Vec<Conversation>| -> Vec<String> { v.into_iter().map(|c| c.id).collect() };
+
+    // Title search, case-insensitive.
+    assert_eq!(ids(db.search_conversations(None, None, false, Some("lEaRnInG")).unwrap()), vec![c_rust.id.clone()]);
+    // Message content search (text and thinking blocks), case-insensitive.
+    assert_eq!(ids(db.search_conversations(None, None, false, Some("SAFFR0N")).unwrap()), Vec::<String>::new());
+    assert_eq!(ids(db.search_conversations(None, None, false, Some("SAFFRON")).unwrap()), vec![c_recipe.id.clone()]);
+    assert_eq!(ids(db.search_conversations(None, None, false, Some("borrow CHECKER")).unwrap()), vec![c_rust.id.clone()]);
+    assert_eq!(ids(db.search_conversations(None, None, false, Some("GARLIC AND A PINCH")).unwrap()), vec![c_recipe.id.clone()]);
+    // Non-matching query excludes everything.
+    assert!(db.search_conversations(None, None, false, Some("nonexistent-term")).unwrap().is_empty());
+    // LIKE wildcards are treated literally, not as wildcards.
+    assert!(db.search_conversations(None, None, false, Some("%")).unwrap().is_empty());
+    assert!(db.search_conversations(None, None, false, Some("_")).unwrap().is_empty());
+    // Empty query behaves like no search.
+    assert_eq!(db.search_conversations(None, None, false, Some("   ")).unwrap().len(), 3);
+
+    // Project and mode filters compose with search.
+    assert_eq!(ids(db.search_conversations(Some(&project_a.id), None, false, Some("widget")).unwrap()), Vec::<String>::new());
+    assert_eq!(ids(db.search_conversations(Some(&project_b.id), None, false, Some("widget")).unwrap()), vec![c_widget.id.clone()]);
+    assert!(db.search_conversations(None, Some("chat"), false, Some("pasta")).unwrap().is_empty());
+    assert_eq!(ids(db.search_conversations(None, Some("code"), false, Some("pasta")).unwrap()), vec![c_recipe.id.clone()]);
+    assert_eq!(ids(db.search_conversations(Some(&project_a.id), Some("code"), false, Some("saffron")).unwrap()), vec![c_recipe.id.clone()]);
+
+    // Incognito conversations are excluded unless include_incognito=true.
+    assert!(db.search_conversations(None, None, false, Some("otter")).unwrap().is_empty());
+    assert_eq!(ids(db.search_conversations(None, None, true, Some("otter")).unwrap()), vec![c_secret.id.clone()]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_cancel_routes_and_search_query_work() {
+    let state = AppState::new(temp_dir("api-cancel-search")).unwrap();
+    let ep = state.db.list_endpoints().unwrap().into_iter().next().unwrap();
+    let project = state.db.create_project(&ProjectInput { name: "Web Project".into(), description: String::new(), instructions: String::new() }).unwrap();
+    let c_rust = state
+        .db
+        .create_conversation(
+            &ConversationCreate {
+                title: Some("Rust Ownership Guide".into()),
+                project_id: Some(project.id.clone()),
+                endpoint_id: Some(ep.id.clone()),
+                model: Some("model-a".into()),
+                system_prompt: None,
+                incognito: false,
+                mode: Some("chat".into()),
+                workspace_path: None,
+                permission_mode: None,
+                effort: None,
+                thinking: None,
+            },
+            &ep.id,
+            "model-a",
+            "medium",
+        )
+        .unwrap();
+    let c_pasta = state
+        .db
+        .create_conversation(
+            &ConversationCreate {
+                title: Some("Cooking Notes".into()),
+                project_id: Some(project.id.clone()),
+                endpoint_id: Some(ep.id.clone()),
+                model: Some("model-a".into()),
+                system_prompt: None,
+                incognito: false,
+                mode: Some("code".into()),
+                workspace_path: None,
+                permission_mode: None,
+                effort: None,
+                thinking: None,
+            },
+            &ep.id,
+            "model-a",
+            "medium",
+        )
+        .unwrap();
+    state.db.add_message(&c_rust.id, "user", &[Block::text("Explain lifetimes")], None, None).unwrap();
+    state.db.add_message(&c_pasta.id, "user", &[Block::text("Best recipe with Saffron")], None, None).unwrap();
+
+    // An incognito conversation that lives only in memory.
+    let ts = now();
+    let inc_conv = Conversation {
+        id: new_id("conv"),
+        title: "Hidden Otter Plans".into(),
+        project_id: None,
+        endpoint_id: ep.id.clone(),
+        model: "model-a".into(),
+        system_prompt: String::new(),
+        effort: "medium".into(),
+        thinking: false,
+        incognito: true,
+        mode: "chat".into(),
+        workspace_path: String::new(),
+        permission_mode: "ask".into(),
+        created_at: ts.clone(),
+        updated_at: ts.clone(),
+        message_count: 1,
+    };
+    let inc_msg = Message {
+        id: new_id("msg"),
+        conversation_id: inc_conv.id.clone(),
+        role: "user".into(),
+        blocks: vec![Block::text("my secret otter note")],
+        endpoint_id: None,
+        model: None,
+        created_at: ts,
+    };
+    state.put_incognito(IncognitoChat { conversation: inc_conv.clone(), messages: vec![inc_msg] });
+
+    let base = spawn_api(state.clone()).await;
+    let client = reqwest::Client::new();
+    let list_url = format!("{base}/api/conversations");
+
+    // Message content search via HTTP query param, case-insensitive.
+    let found = client.get(&list_url).query(&[("q", "SaFfRoN")]).send().await.unwrap();
+    assert_eq!(found.status(), reqwest::StatusCode::OK);
+    let found: Vec<Conversation> = found.json().await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, c_pasta.id);
+    // Project/mode filters compose with q.
+    let found = client.get(&list_url).query(&[("q", "Saffron"), ("mode", "chat")]).send().await.unwrap().json::<Vec<Conversation>>().await.unwrap();
+    assert!(found.is_empty());
+    let found = client.get(&list_url).query(&[("q", "Saffron"), ("mode", "code"), ("project_id", project.id.as_str())]).send().await.unwrap().json::<Vec<Conversation>>().await.unwrap();
+    assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![c_pasta.id.as_str()]);
+    // Title search via HTTP.
+    let found = client.get(&list_url).query(&[("q", "ownership GUIDE")]).send().await.unwrap().json::<Vec<Conversation>>().await.unwrap();
+    assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![c_rust.id.as_str()]);
+    // Incognito memory conversation only appears when include_incognito=true.
+    let found = client.get(&list_url).query(&[("q", "otter")]).send().await.unwrap().json::<Vec<Conversation>>().await.unwrap();
+    assert!(found.is_empty());
+    let found = client.get(&list_url).query(&[("q", "otter"), ("include_incognito", "true")]).send().await.unwrap().json::<Vec<Conversation>>().await.unwrap();
+    assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec![inc_conv.id.as_str()]);
+
+    // Cancel route returns 200 with the expected JSON even when no turn is active.
+    let cancel_url = format!("{base}/api/conversations/{}/cancel", c_rust.id);
+    let resp = client.post(&cancel_url).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body, json!({"ok": true, "cancelling": true}));
+    assert!(state.is_cancelled(&c_rust.id));
+    state.clear_cancellation(&c_rust.id);
+
+    // Convenience alias /api/chat/cancel with conversation_id body.
+    let resp = client
+        .post(format!("{base}/api/chat/cancel"))
+        .json(&json!({"conversation_id": c_pasta.id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    assert_eq!(resp.json::<Value>().await.unwrap(), json!({"ok": true, "cancelling": true}));
+    assert!(state.is_cancelled(&c_pasta.id));
 }

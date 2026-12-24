@@ -67,7 +67,9 @@ pub fn router(state: AppState) -> Router {
         .route("/conversations", get(list_conversations).post(create_conversation))
         .route("/conversations/{id}", get(get_conversation).put(update_conversation).delete(delete_conversation))
         .route("/conversations/{id}/export", get(export_conversation))
+        .route("/conversations/{id}/cancel", post(cancel_conversation))
         .route("/chat", post(chat_once))
+        .route("/chat/cancel", post(cancel_chat))
         .route("/chat/stream", post(chat_stream))
         .route("/ws", get(ws_chat))
         .route("/artifacts", get(list_artifacts))
@@ -337,23 +339,62 @@ struct ConversationQuery {
     project_id: Option<String>,
     mode: Option<String>,
     include_incognito: Option<bool>,
+    q: Option<String>,
+}
+
+fn blocks_match_query(blocks: &[Block], needle_lower: &str) -> bool {
+    let raw = serde_json::to_string(blocks).unwrap_or_default();
+    raw.to_lowercase().contains(needle_lower)
 }
 
 async fn list_conversations(
     State(state): State<AppState>,
     Query(q): Query<ConversationQuery>,
 ) -> ApiResult<Json<Vec<Conversation>>> {
-    let mut list = state.db.list_conversations(
+    let include_incognito = q.include_incognito.unwrap_or(false);
+    let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let mut list = state.db.search_conversations(
         q.project_id.as_deref().filter(|s| !s.is_empty()),
         q.mode.as_deref().filter(|s| !s.is_empty()),
-        q.include_incognito.unwrap_or(false),
+        include_incognito,
+        search,
     )?;
-    if q.include_incognito.unwrap_or(false) {
-        let inc: Vec<Conversation> = state.incognito.lock().unwrap().values().map(|c| c.conversation.clone()).collect();
+    if include_incognito {
+        let needle = search.map(|s| s.to_lowercase());
+        let inc: Vec<Conversation> = state
+            .incognito
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|chat| match &needle {
+                Some(needle) => {
+                    chat.conversation.title.to_lowercase().contains(needle)
+                        || chat.messages.iter().any(|m| blocks_match_query(&m.blocks, needle))
+                }
+                None => true,
+            })
+            .map(|c| c.conversation.clone())
+            .collect();
         list.extend(inc);
         list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     }
     Ok(Json(list))
+}
+
+async fn cancel_conversation(State(state): State<AppState>, Path(id): Path<String>) -> Json<Value> {
+    state.cancel_conversation(&id);
+    Json(json!({"ok": true, "cancelling": true}))
+}
+
+async fn cancel_chat(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult<Json<Value>> {
+    let id = body
+        .get("conversation_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::bad("conversation_id is required"))?;
+    state.cancel_conversation(id);
+    Ok(Json(json!({"ok": true, "cancelling": true})))
 }
 
 async fn create_conversation(State(state): State<AppState>, Json(input): Json<ConversationCreate>) -> ApiResult<Json<Conversation>> {

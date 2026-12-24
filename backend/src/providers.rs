@@ -4,6 +4,8 @@ use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug)]
@@ -337,20 +339,24 @@ pub async fn stream_turn(
     tools: &[ProviderTool],
     thinking: bool,
     effort: &str,
+    cancel: Arc<AtomicBool>,
     on_event: &(dyn Fn(ProviderEvent) + Send + Sync),
 ) -> Result<TurnResult> {
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(TurnResult { blocks: Vec::new(), stop_reason: "cancelled".into(), usage: json!({}) });
+    }
     match endpoint.provider.as_str() {
         "anthropic" => {
             if endpoint.api_key.trim().is_empty() && is_official_anthropic(&endpoint.base_url) {
                 bail!("No API key configured for endpoint '{}'. Add one in Settings → Endpoints.", endpoint.name);
             }
-            stream_anthropic(client, endpoint, model, system, history, tools, thinking, effort, on_event).await
+            stream_anthropic(client, endpoint, model, system, history, tools, thinking, effort, &cancel, on_event).await
         }
         "openai" => {
             if endpoint.api_key.trim().is_empty() && is_official_openai(&endpoint.base_url) {
                 bail!("No API key configured for endpoint '{}'. Add one in Settings → Endpoints.", endpoint.name);
             }
-            stream_openai(client, endpoint, model, system, history, tools, thinking, effort, on_event).await
+            stream_openai(client, endpoint, model, system, history, tools, thinking, effort, &cancel, on_event).await
         }
         other => bail!("Unsupported endpoint provider: {other}"),
     }
@@ -412,6 +418,7 @@ async fn stream_anthropic(
     tools: &[ProviderTool],
     thinking: bool,
     effort: &str,
+    cancel: &Arc<AtomicBool>,
     on_event: &(dyn Fn(ProviderEvent) + Send + Sync),
 ) -> Result<TurnResult> {
     let url = anthropic_url(&endpoint.base_url);
@@ -601,7 +608,17 @@ async fn stream_anthropic(
         Ok(false)
     };
 
-    while let Some(chunk) = stream.next().await {
+    let mut cancelled = false;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        let next = tokio::select! {
+            next = stream.next() => next,
+            _ = tokio::time::sleep(Duration::from_millis(25)) => continue,
+        };
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| anyhow!("Stream error: {e}"))?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buf.find('\n') {
@@ -619,6 +636,10 @@ async fn stream_anthropic(
                 data_lines.push(rest.trim_start().to_string());
             }
         }
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
     }
     if !data_lines.is_empty() {
         let data = data_lines.join("\n");
@@ -634,6 +655,9 @@ async fn stream_anthropic(
         }
     }
     let blocks: Vec<Block> = order.iter().filter_map(|i| finished.get(i).cloned()).collect();
+    if cancelled {
+        return Ok(TurnResult { blocks, stop_reason: "cancelled".into(), usage });
+    }
     if blocks.is_empty() && stop_reason.is_empty() {
         bail!("The endpoint returned an empty response. Check the model name and endpoint URL.");
     }
@@ -762,6 +786,7 @@ async fn stream_openai(
     tools: &[ProviderTool],
     thinking: bool,
     effort: &str,
+    cancel: &Arc<AtomicBool>,
     on_event: &(dyn Fn(ProviderEvent) + Send + Sync),
 ) -> Result<TurnResult> {
     let url = openai_chat_url(&endpoint.base_url);
@@ -949,7 +974,17 @@ async fn stream_openai(
         Ok(())
     };
 
-    while let Some(chunk) = stream.next().await {
+    let mut cancelled = false;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        let next = tokio::select! {
+            next = stream.next() => next,
+            _ = tokio::time::sleep(Duration::from_millis(25)) => continue,
+        };
+        let Some(chunk) = next else { break };
         let chunk = chunk.map_err(|e| anyhow!("Stream error: {e}"))?;
         buf.push_str(&String::from_utf8_lossy(&chunk));
         while let Some(pos) = buf.find('\n') {
@@ -969,9 +1004,16 @@ async fn stream_openai(
                 }
             }
         }
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
     }
 
     let blocks = builder.finalize(on_event);
+    if cancelled {
+        return Ok(TurnResult { blocks, stop_reason: "cancelled".into(), usage });
+    }
     if blocks.is_empty() && stop_reason.is_empty() {
         bail!("The endpoint returned an empty response. Check the model name and endpoint URL.");
     }

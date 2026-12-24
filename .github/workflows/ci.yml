@@ -1,0 +1,122 @@
+name: CI
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+            python3 xvfb libx11-6 libxtst6
+
+      - name: Backend tests
+        working-directory: backend
+        run: cargo test --test core
+
+      - name: Build backend (release)
+        working-directory: backend
+        run: cargo build --release
+
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Frontend analyze
+        working-directory: frontend
+        run: flutter analyze
+
+      - name: Frontend tests
+        working-directory: frontend
+        run: flutter test
+
+      - name: Build Linux release
+        working-directory: frontend
+        run: flutter build linux --release
+
+      - name: Smoke test (API/SSE/tools/restart)
+        timeout-minutes: 10
+        run: bash scripts/smoke-test.sh
+
+      - name: Computer Use MCP test (Xvfb)
+        timeout-minutes: 10
+        run: python3 scripts/test_computer_use.py
+
+  windows:
+    name: Windows desktop
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Backend tests
+        working-directory: backend
+        run: cargo test --test core
+
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: flutter pub get
+
+      - name: Frontend analyze
+        working-directory: frontend
+        run: flutter analyze
+
+      - name: Frontend tests
+        working-directory: frontend
+        run: flutter test
+
+      - name: Build Windows release
+        working-directory: frontend
+        run: flutter build windows --release

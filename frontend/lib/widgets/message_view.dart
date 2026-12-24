@@ -336,6 +336,20 @@ class ToolResultCard extends StatefulWidget {
 class _ToolResultCardState extends State<ToolResultCard> {
   bool _expanded = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.images.isNotEmpty;
+  }
+
+  @override
+  void didUpdateWidget(covariant ToolResultCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.images.isNotEmpty && oldWidget.images.isEmpty) {
+      _expanded = true;
+    }
+  }
+
   Uint8List? _decode(String data) {
     try {
       return base64Decode(data);

@@ -18,6 +18,9 @@ class AppState extends ChangeNotifier {
   List<ModelInfo> models = [];
   List<Project> projects = [];
   List<Conversation> conversations = [];
+  String conversationSearch = '';
+  Timer? _searchDebounce;
+  int _conversationsRequestId = 0;
   List<Skill> skills = [];
   List<McpServer> mcpServers = [];
   List<Memory> memories = [];
@@ -46,8 +49,19 @@ class AppState extends ChangeNotifier {
   // Chat runtime
   bool sending = false;
   String? chatError;
+  String? statusNotice;
   bool incognitoDraft = false;
+  bool pendingCancel = false;
+  bool _cancelRequested = false;
+  bool get cancelRequested => _cancelRequested;
+  int _runToken = 0;
   final LiveState live = LiveState();
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
 
   // -------------------------------------------------------------------------
   // Getters
@@ -164,7 +178,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> loadConversations() async {
-    final j = await api.get('/api/conversations');
+    final requestId = ++_conversationsRequestId;
+    final q = conversationSearch.trim();
+    final j = await api.get('/api/conversations', query: q.isEmpty ? null : {'q': q});
+    if (requestId != _conversationsRequestId) return;
     conversations = (j as List).whereType<Map>().map((e) => Conversation.fromJson(Map<String, dynamic>.from(e))).toList();
     if (activeConversation != null && !activeConversation!.incognito) {
       final updated = conversations.where((c) => c.id == activeConversation!.id).firstOrNull;
@@ -174,6 +191,24 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> refreshConversations() => _safe(loadConversations);
+
+  void setConversationSearch(String q) {
+    if (conversationSearch == q) return;
+    conversationSearch = q;
+    notifyListeners();
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_safe(loadConversations));
+    });
+  }
+
+  void clearConversationSearch() {
+    _searchDebounce?.cancel();
+    final changed = conversationSearch.isNotEmpty;
+    conversationSearch = '';
+    if (changed) notifyListeners();
+    unawaited(_safe(loadConversations));
+  }
 
   Future<void> loadSkills() async {
     final j = await api.get('/api/skills');
@@ -304,6 +339,9 @@ class AppState extends ChangeNotifier {
     activeConversation = null;
     messages = [];
     chatError = null;
+    statusNotice = null;
+    pendingCancel = false;
+    _cancelRequested = false;
     live.clear();
     selectedSkillIds = [];
     attachments = [];
@@ -321,6 +359,9 @@ class AppState extends ChangeNotifier {
     activeConversation = null;
     messages = [];
     chatError = null;
+    statusNotice = null;
+    pendingCancel = false;
+    _cancelRequested = false;
     live.clear();
     selectedSkillIds = [];
     attachments = [];
@@ -371,6 +412,9 @@ class AppState extends ChangeNotifier {
       selectedSkillIds = [];
       attachments = [];
       chatError = null;
+      statusNotice = null;
+      pendingCancel = false;
+      _cancelRequested = false;
       notifyListeners();
     } catch (e) {
       chatError = '$e';
@@ -454,6 +498,35 @@ class AppState extends ChangeNotifier {
     await _runChat(message: '', drafts: const [], isRegenerate: true);
   }
 
+  /// Stops the in-flight assistant turn. Unlocks the composer immediately and
+  /// asks the backend to stop streaming, keeping any partial output.
+  Future<void> stopGeneration() async {
+    if (!sending && !live.active) return;
+    _cancelRequested = true;
+    pendingCancel = false;
+    statusNotice = 'Generation stopped';
+    sending = false;
+    live.clear();
+    notifyListeners();
+
+    final conv = activeConversation;
+    if (conv == null) {
+      // Brand-new chat: the conversation id arrives on the next `conversation`
+      // event, where the cancel request will be sent.
+      pendingCancel = true;
+      return;
+    }
+    await _cancelTurn(conv.id);
+  }
+
+  Future<void> _cancelTurn(String id) async {
+    try {
+      await api.cancelConversationTurn(id);
+    } catch (_) {
+      // Best-effort: the stream may already have finished or the backend is gone.
+    }
+  }
+
   Future<void> _runChat({required String message, required List<AttachmentDraft> drafts, required bool isRegenerate}) async {
     if (selectedModel.isEmpty || selectedEndpointId.isEmpty) {
       chatError = 'Select a model before sending a message.';
@@ -462,7 +535,11 @@ class AppState extends ChangeNotifier {
     }
     sending = true;
     chatError = null;
+    statusNotice = null;
+    pendingCancel = false;
+    _cancelRequested = false;
     live.clear();
+    final runToken = ++_runToken;
     if (!isRegenerate) attachments = [];
     notifyListeners();
 
@@ -484,20 +561,31 @@ class AppState extends ChangeNotifier {
 
     try {
       await for (final ev in api.streamChat(request)) {
+        if (runToken != _runToken) break;
         _handleEvent(ev);
       }
-      if (live.active) {
+      if (runToken == _runToken && live.active) {
         // Stream ended without a terminal event; keep whatever partial messages arrived.
         live.active = false;
       }
     } catch (e) {
-      chatError = '$e';
-      live.clear();
+      if (runToken == _runToken) {
+        chatError = '$e';
+        statusNotice = null;
+        _cancelRequested = false;
+        pendingCancel = false;
+        live.clear();
+      }
     } finally {
-      sending = false;
-      live.active = false;
-      live.runningTool = null;
-      notifyListeners();
+      if (runToken == _runToken) {
+        sending = false;
+        _cancelRequested = false;
+        pendingCancel = false;
+        live.active = false;
+        live.runningTool = null;
+        live.runningToolId = null;
+        notifyListeners();
+      }
       unawaited(refreshConversations());
       unawaited(_safe(loadArtifacts));
     }
@@ -532,6 +620,10 @@ class AppState extends ChangeNotifier {
           sessionMode = conv.mode;
           incognitoDraft = conv.incognito;
           _upsertConversation(conv);
+          if (pendingCancel) {
+            pendingCancel = false;
+            unawaited(_cancelTurn(conv.id));
+          }
         }
         break;
       case 'user_message':
@@ -613,13 +705,24 @@ class AppState extends ChangeNotifier {
         break;
       case 'error':
         chatError = d['message'] as String? ?? 'The request failed.';
+        statusNotice = null;
+        _cancelRequested = false;
+        pendingCancel = false;
         live.clear();
         break;
       case 'done':
+        final cancelled = d['cancelled'] == true;
         final title = d['title'] as String?;
         if (title != null && activeConversation != null) {
           activeConversation = activeConversation!.copyWith(title: title);
           _upsertConversation(activeConversation!);
+        }
+        if (cancelled) {
+          sending = false;
+          _cancelRequested = false;
+          pendingCancel = false;
+          live.clear();
+          statusNotice = 'Generation stopped';
         }
         break;
     }
@@ -628,6 +731,11 @@ class AppState extends ChangeNotifier {
 
   void clearChatError() {
     chatError = null;
+    notifyListeners();
+  }
+
+  void clearStatusNotice() {
+    statusNotice = null;
     notifyListeners();
   }
 

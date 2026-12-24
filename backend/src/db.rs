@@ -358,6 +358,18 @@ impl Db {
     const CONV_COLS: &'static str = "c.id,c.title,c.project_id,c.endpoint_id,c.model,c.system_prompt,c.effort,c.thinking,c.incognito,c.mode,c.workspace_path,c.permission_mode,c.created_at,c.updated_at,(SELECT COUNT(*) FROM messages m WHERE m.conversation_id=c.id)";
 
     pub fn list_conversations(&self, project_id: Option<&str>, mode: Option<&str>, include_incognito: bool) -> Result<Vec<Conversation>> {
+        self.search_conversations(project_id, mode, include_incognito, None)
+    }
+
+    /// List conversations, optionally filtering by a case-insensitive search
+    /// term matched against the title or any stored message block content.
+    pub fn search_conversations(
+        &self,
+        project_id: Option<&str>,
+        mode: Option<&str>,
+        include_incognito: bool,
+        query: Option<&str>,
+    ) -> Result<Vec<Conversation>> {
         let conn = self.conn.lock().unwrap();
         let mut sql = format!("SELECT {} FROM conversations c WHERE 1=1", Self::CONV_COLS);
         let mut args: Vec<String> = Vec::new();
@@ -371,6 +383,15 @@ impl Db {
         if let Some(mode) = mode {
             sql.push_str(" AND c.mode=?");
             args.push(mode.to_string());
+        }
+        if let Some(term) = query.map(str::trim).filter(|q| !q.is_empty()) {
+            // instr() avoids LIKE wildcard injection and works for arbitrary
+            // user input. lower() gives case-insensitive matching for ASCII.
+            sql.push_str(
+                " AND (instr(lower(c.title), lower(?)) > 0 OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND instr(lower(m.blocks_json), lower(?)) > 0))",
+            );
+            args.push(term.to_string());
+            args.push(term.to_string());
         }
         sql.push_str(" ORDER BY c.updated_at DESC");
         let mut stmt = conn.prepare(&sql)?;

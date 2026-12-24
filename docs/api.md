@@ -73,12 +73,14 @@ Project `instructions` are injected into the system prompt of chats in that proj
 
 | Method | Path | Body / query | Response |
 | --- | --- | --- | --- |
-| GET | `/api/conversations` | `project_id?`, `mode?`, `include_incognito?` | `[Conversation]` newest first |
+| GET | `/api/conversations` | `project_id?`, `mode?`, `include_incognito?`, `q?` | `[Conversation]` newest first; `q` filters case-insensitively by title or message content |
 | POST | `/api/conversations` | `ConversationCreate` | `Conversation` |
 | GET | `/api/conversations/{id}` | — | `ConversationDetail` (flattened conversation fields + `messages: [Message]`) |
 | PUT | `/api/conversations/{id}` | partial `ConversationUpdate` | `Conversation` |
 | DELETE | `/api/conversations/{id}` | — | `{ok: true}` (messages cascade; incognito removed from memory) |
 | GET | `/api/conversations/{id}/export` | — | `text/markdown` attachment |
+| POST | `/api/conversations/{id}/cancel` | — | `{ok: true, cancelling: true}` — asks the active backend turn (if any) to stop; always 200 |
+| POST | `/api/chat/cancel` | `{conversation_id}` | Alias of the cancel route; `400` when `conversation_id` is missing |
 
 `Conversation` fields: `id`, `title`, `project_id`, `endpoint_id`, `model`,
 `system_prompt`, `effort`, `thinking`, `incognito`, `mode` (`chat`/`code`/`cowork`),
@@ -107,6 +109,13 @@ Block types (`blocks`, tagged by `type`):
 `ConversationDetail` is a flattened conversation object with an added `messages` array.
 In incognito conversations the data comes from process memory; the detail endpoint works
 for incognito IDs while the backend is running.
+
+`GET /api/conversations?q=<text>` searches conversation titles and serialized message
+blocks with a case-insensitive substring match (SQLite `instr(lower(...))`; ASCII
+case-folding), composed with `project_id`/`mode` filters; incognito results are included
+only with `include_incognito=true`. Use `POST /api/conversations/{id}/cancel` to stop a
+running streaming turn: the backend aborts the provider stream, persists/emits partial
+assistant blocks, and ends the stream with `done` containing `"cancelled": true`.
 
 ## Chat
 
@@ -158,7 +167,7 @@ sent every 15 seconds while the model is quiet. Event types:
 | `tool_exec_start` | `tool_use_id`, `name`, `input` |
 | `tool_result` | `tool_use_id`, `name`, `content`, `is_error`, `images?` (`[{media_type, data}]` base64 images returned by the tool) |
 | `error` | `message` |
-| `done` | `conversation_id`, `title` |
+| `done` | `conversation_id`, `title`, `cancelled` (true when stopped via the cancel endpoint; partial assistant message precedes it)
 
 Example stream:
 

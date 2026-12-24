@@ -157,6 +157,8 @@ class Sidebar extends StatelessWidget {
         _navItem(context, state, c, icon: Icons.extension_outlined, label: 'Customize', section: 'customize', trailing: state.mcpServers.isEmpty ? null : '${state.mcpServers.length} MCP'),
         const SizedBox(height: 8),
         Divider(color: c.border, height: 1),
+        const SizedBox(height: 8),
+        const _ConversationSearchField(),
         if (activeProject != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 10, 6, 2),
@@ -180,7 +182,11 @@ class Sidebar extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 16, 8, 8),
             child: Text(
-              activeProject != null ? 'No chats in this project yet.' : 'Your chats in ${state.modeLabel} mode will appear here.',
+              activeProject != null
+                  ? 'No chats in this project yet.'
+                  : state.conversationSearch.trim().isNotEmpty
+                      ? 'No chats match "${state.conversationSearch.trim()}".'
+                      : 'Your chats in ${state.modeLabel} mode will appear here.',
               style: TextStyle(fontSize: 12.5, color: c.faint, height: 1.5),
             ),
           ),
@@ -284,6 +290,77 @@ class Sidebar extends StatelessWidget {
         const SizedBox(width: 5),
         Text(label, style: TextStyle(fontSize: 10.5, color: c.faint)),
       ],
+    );
+  }
+}
+
+class _ConversationSearchField extends StatefulWidget {
+  const _ConversationSearchField();
+
+  @override
+  State<_ConversationSearchField> createState() => _ConversationSearchFieldState();
+}
+
+class _ConversationSearchFieldState extends State<_ConversationSearchField> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final state = AppScope.of(context);
+    if (_controller.text != state.conversationSearch) {
+      final text = state.conversationSearch;
+      _controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 34),
+        decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(9), border: Border.all(color: c.border)),
+        child: TextField(
+          controller: _controller,
+          style: TextStyle(fontSize: 12.5, color: c.text),
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            isDense: true,
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 9),
+            hintText: 'Search chats',
+            hintStyle: TextStyle(fontSize: 12.5, color: c.faint),
+            prefixIcon: Padding(padding: const EdgeInsets.only(left: 9, right: 6), child: Icon(Icons.search_rounded, size: 15, color: c.faint)),
+            prefixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            suffixIcon: state.conversationSearch.isNotEmpty
+                ? IconButton(
+                    tooltip: 'Clear search',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                    icon: Icon(Icons.close_rounded, size: 15, color: c.muted),
+                    onPressed: () {
+                      _controller.clear();
+                      state.clearConversationSearch();
+                    },
+                  )
+                : null,
+            suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+          ),
+          onChanged: state.setConversationSearch,
+        ),
+      ),
     );
   }
 }

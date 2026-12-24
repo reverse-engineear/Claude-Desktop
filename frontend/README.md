@@ -14,8 +14,12 @@ also included.
 3. Wait for `flutter pub get`/indexing, pick **Linux (desktop)** or **Windows (desktop)** in
    the device selector and press **Run**.
 
-Prerequisites: Flutter SDK on `PATH`; on Linux `clang cmake ninja-build pkg-config
-libgtk-3-dev`; on Windows Visual Studio 2022 with **Desktop development with C++**.
+Prerequisites: Flutter SDK >= 3.47 / Dart >= 3.13 (required by the resolved `material_ui`
+1.14 dependency; declared in `pubspec.yaml`; developed on Flutter 3.52 / Dart 3.15).
+3.52/Dart 3.15), `flutter` on `PATH` (or set `FLUTTER_BIN`); on Linux `clang cmake
+ninja-build pkg-config libgtk-3-dev`; on Windows Visual Studio 2022 with **Desktop
+development with C++**. Packaging the desktop app is covered in
+[`../docs/packaging.md`](../docs/packaging.md).
 
 ## Command line
 

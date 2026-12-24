@@ -146,6 +146,8 @@ class ApiClient {
 
   Future<dynamic> getConversation(String id) => get('/api/conversations/$id');
 
+  Future<dynamic> cancelConversationTurn(String id) => post('/api/conversations/$id/cancel');
+
   Future<String> getText(String path) async {
     try {
       final resp = await _client.get(_uri(path), headers: {'accept': 'text/markdown, text/plain, */*'}).timeout(const Duration(seconds: 30));

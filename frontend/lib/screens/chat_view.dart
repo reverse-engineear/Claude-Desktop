@@ -78,15 +78,30 @@ class _ChatViewState extends State<ChatView> {
                         ? _welcome(context, state, c)
                         : _messages(context, state, c),
               ),
+              if (state.statusNotice != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 0),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.stop_circle_outlined, size: 13, color: c.faint),
+                      const SizedBox(width: 5),
+                      Flexible(child: Text(state.statusNotice!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c.faint))),
+                      const SizedBox(width: 2),
+                      InkWell(
+                        onTap: state.clearStatusNotice,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(padding: const EdgeInsets.all(2), child: Icon(Icons.close_rounded, size: 12, color: c.faint)),
+                      ),
+                    ],
+                  ),
+                ),
               ChatComposer(
                 controller: _controller,
                 focusNode: _focusNode,
                 onSend: _send,
                 onStop: () {
-                  // The backend finishes the current turn; the UI simply unlocks input.
-                  state.sending = false;
-                  state.live.clear();
-                  state.refresh();
+                  state.stopGeneration();
                 },
               ),
             ],

@@ -183,21 +183,70 @@ def main():
         st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "screenshot", "arguments": {}})
         content = res.get("content", []) if isinstance(res, dict) else []
         img = next((b for b in content if b.get("type") == "image"), None)
+        shot_text = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
         png_ok = False
+        png_w = png_h = 0
         if img:
             try:
                 png = base64.b64decode(img["data"])
-                png_ok = png[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(png[16:20], "big") > 0
+                png_w = int.from_bytes(png[16:20], "big")
+                png_h = int.from_bytes(png[20:24], "big")
+                png_ok = png[:8] == b"\x89PNG\r\n\x1a\n" and png_w > 0 and png_h > 0
             except Exception:
                 png_ok = False
         check("screenshot returns image content", st == 200 and img is not None and img.get("mimeType") == "image/png", str(content[:1])[:200])
         check("screenshot is a valid PNG", png_ok)
+        check("screenshot is a valid PNG with matching dimensions", png_ok and f"{png_w}x{png_h}" in shot_text, shot_text[:200])
+        check("screenshot text reports display and masking", "display:" in shot_text.lower() and "other displays" in shot_text.lower() and "mask" in shot_text.lower(), shot_text[:240])
         st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "computer_batch", "arguments": {"actions": [{"action": "mouse_move", "coordinate": [60, 70]}, {"action": "left_click", "coordinate": [60, 70]}, {"action": "cursor_position"}, {"action": "screenshot", "scale": 0.5}]}})
         content = res.get("content", []) if isinstance(res, dict) else []
         joined = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
         check("computer_batch succeeds with image", st == 200 and not res.get("isError") and any(b.get("type") == "image" for b in content), joined[:200])
         check("batch moved cursor to frame(60, 70)", "frame(60, 70)" in joined, joined[:200])
+        check("batch cursor_position reports frame(60, 70)", "Cursor at frame(60, 70)" in joined, joined[:200])
         check("batch scaled screenshot to 640x450", "640x450" in joined, joined[:200])
+
+        print("== display switching, zoom, drag, unicode, full control ==")
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "switch_display", "arguments": {"display": "auto"}})
+        text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+        check("switch_display auto succeeds", st == 200 and not res.get("isError") and "using" in text.lower(), text[:200])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "switch_display", "arguments": {"display": "bogus-display-xyz"}})
+        text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+        check("switch_display bogus name returns error listing displays", st == 200 and res.get("isError") is True and "available displays" in text.lower() and "auto" in text.lower(), text[:240])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "request_full_control", "arguments": {}})
+        text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+        check("request_full_control succeeds", st == 200 and not res.get("isError") and "full-screen control" in text.lower(), text[:200])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "release_full_control", "arguments": {}})
+        text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+        check("release_full_control succeeds", st == 200 and not res.get("isError") and "released" in text.lower(), text[:200])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "screenshot", "arguments": {}})
+        check("full screenshot succeeds before zoom", st == 200 and not res.get("isError"), str(res)[:180])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "zoom", "arguments": {"region": [10, 10, 210, 160]}})
+        content = res.get("content", []) if isinstance(res, dict) else []
+        zimg = next((b for b in content if b.get("type") == "image"), None)
+        ztext = " ".join(b.get("text", "") for b in content if b.get("type") == "text")
+        zoom_ok = False
+        if zimg:
+            try:
+                zpng = base64.b64decode(zimg["data"])
+                zw = int.from_bytes(zpng[16:20], "big")
+                zh = int.from_bytes(zpng[20:24], "big")
+                zoom_ok = zpng[:8] == b"\x89PNG\r\n\x1a\n" and zw == 200 and zh == 150
+            except Exception:
+                zoom_ok = False
+        check("zoom returns valid PNG with requested source dimensions", st == 200 and not res.get("isError") and zoom_ok and "full screenshot" in ztext.lower(), f"{ztext[:160]} {str(zimg)[:60]}")
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "left_click_drag", "arguments": {"start_coordinate": [20, 20], "coordinate": [120, 120]}})
+        text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+        check("left_click_drag succeeds", st == 200 and not res.get("isError") and "Dragged from frame(20, 20) to frame(120, 120)" in text, text[:200])
+        st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "left_mouse_down", "arguments": {}})
+        down_ok = st == 200 and isinstance(res, dict) and not res.get("isError")
+        st2, res2 = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "left_mouse_up", "arguments": {}})
+        up_ok = st2 == 200 and isinstance(res2, dict) and not res2.get("isError")
+        check("left_mouse_down and left_mouse_up succeed", down_ok and up_ok, f"{str(res)[:120]} {str(res2)[:120]}")
+        if sys.platform.startswith("linux"):
+            st, res = http(base, "POST", f"/api/mcp/{cu['id']}/call", {"tool": "type", "arguments": {"text": "café"}})
+            text = " ".join(b.get("text", "") for b in res.get("content", [])) if isinstance(res, dict) else str(res)
+            check("type non-ASCII 'café' succeeds on Linux", st == 200 and not res.get("isError") and "Typed 4 character" in text, text[:200])
 
         print("== chat tool loop with mock provider ==")
         st, ep = http(base, "POST", "/api/endpoints", {"name": "CU Mock", "provider": "anthropic", "base_url": f"http://127.0.0.1:{mock_port}", "api_key": "test", "models": ["mock-claude"], "default_model": "mock-claude"})

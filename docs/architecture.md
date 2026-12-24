@@ -188,11 +188,13 @@ requests, clipboard tools and app grants).
     via Win32, classic `GetMenu*`/`WM_COMMAND` for `app_menu`.
   - `computer_batch` / `app_batch` execute up to 10/20 actions in order, return
     interleaved image blocks and stop on the first error.
-- **Known limitations:** screenshots are not masked by allowlist; app actions foreground
-  the target window instead of true background control; accessibility element lists are
-  coarse (window + named child windows, no UIA/AX trees); `app_menu` is Windows-only;
-  single display; X11 typing is layout-limited for non-ASCII characters; Windows backend
-  is implemented but not exercised in this Linux test environment.
+- **Known limitations:** screenshots mask non-granted windows as solid rectangles rather
+  than compositor filtering; app actions foreground the target window instead of true
+  background control; accessibility element lists are coarse (window + named child
+  windows, no UIA/AX trees); `app_menu` is Windows-only; display switching is best-effort
+  (XRandR on Linux / monitor enumeration on Windows, primary fallback); X11 Unicode typing
+  uses temporary keycode remapping; Windows backend is implemented but not exercised in
+  this Linux test environment.
 
 ## Incognito chats
 
