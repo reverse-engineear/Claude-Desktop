@@ -1,6 +1,6 @@
 # Claude Desktop Clone — Flutter app (Windows & Linux)
 
-Standard Flutter desktop project for the Rust backend in `../backend`, generated with:
+Standard Flutter desktop project for the Rust engine in `engine`, generated with:
 
 ```bash
 flutter create --platforms=linux,windows --project-name claude_desktop_clone --org ai.claudeclone .
@@ -10,9 +10,9 @@ Only the `linux/` and `windows/` platform runners are included.
 
 ## Open in Android Studio
 
-1. Start the Rust backend first (see the repository root `README.md`):
-   - Linux: `../scripts/run-backend.sh`
-   - Windows: `..\scripts\run-backend.ps1`
+1. Start the Rust engine first (see the repository root `README.md`):
+   - Linux: `../scripts/run-engine.sh`
+   - Windows: `..\scripts\run-engine.ps1`
 2. Android Studio → **File → Open** → choose this `frontend` folder (requires the Flutter
    and Dart plugins).
 3. Wait for `flutter pub get`/indexing, pick **Linux (desktop)** or **Windows (desktop)** in

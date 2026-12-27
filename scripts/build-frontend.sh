@@ -38,4 +38,4 @@ else
   echo
   echo "Built Linux app: $ROOT/frontend/$BUNDLE/claude_desktop_clone"
 fi
-echo "Start the Rust backend first; the app connects to http://127.0.0.1:8787 by default."
+echo "Start the Rust engine first; the app connects to http://127.0.0.1:8787 by default."

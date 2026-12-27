@@ -98,8 +98,8 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
     die "cargo not found. Install Rust or put cargo on PATH."
   fi
 
-  echo "==> Building backend (release)..."
-  (cd "$ROOT/backend" && cargo build --release)
+  echo "==> Building engine (release)..."
+  (cd "$ROOT/frontend/engine" && cargo build --release)
 
   FLUTTER="${FLUTTER_BIN:-flutter}"
   if ! command -v "$FLUTTER" >/dev/null 2>&1 && [ ! -x "$FLUTTER" ]; then
@@ -109,8 +109,8 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
   (cd "$ROOT/frontend" && "$FLUTTER" build linux --release)
 fi
 
-BACKEND_BIN="$ROOT/backend/target/release/claude-desktop-clone"
-[ -x "$BACKEND_BIN" ] || die "backend release binary not found at $BACKEND_BIN (build it or rerun without --skip-build)"
+ENGINE_BIN="$ROOT/frontend/engine/target/release/claude-desktop-clone"
+[ -x "$ENGINE_BIN" ] || die "engine release binary not found at $ENGINE_BIN (build it or rerun without --skip-build)"
 
 BUNDLE="$ROOT/frontend/build/linux/$ARCH/release/bundle"
 if [ ! -d "$BUNDLE" ]; then
@@ -147,8 +147,8 @@ mkdir -p "$DIST"
 rm -rf "$STAGE" "$TARBALL"
 mkdir -p "$STAGE/bin" "$STAGE/frontend" "$STAGE/share/applications"
 
-install -m 0755 "$BACKEND_BIN" "$STAGE/bin/claude-desktop-clone-backend"
-install -m 0755 "$BACKEND_BIN" "$STAGE/bin/claude-desktop-clone"
+install -m 0755 "$ENGINE_BIN" "$STAGE/bin/claude-desktop-clone-engine"
+install -m 0755 "$ENGINE_BIN" "$STAGE/bin/claude-desktop-clone"
 cp -a "$BUNDLE"/. "$STAGE/frontend/"
 
 [ -f "$ROOT/README.md" ] && cp "$ROOT/README.md" "$STAGE/README.md"
@@ -158,7 +158,7 @@ fi
 
 cat > "$STAGE/start.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
-# Start the bundled Rust backend and Flutter desktop app.
+# Start the bundled Rust engine and Flutter desktop app.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,10 +166,10 @@ DATA_DIR="${CLAUDE_CLONE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/claude-d
 mkdir -p "$DATA_DIR"
 export CLAUDE_CLONE_DATA_DIR="$DATA_DIR"
 
-BACKEND_BIN="$APP_DIR/bin/claude-desktop-clone-backend"
+ENGINE_BIN="$APP_DIR/bin/claude-desktop-clone-engine"
 APP_BIN="$APP_DIR/frontend/claude_desktop_clone"
-if [ ! -x "$BACKEND_BIN" ]; then
-  echo "Backend executable not found: $BACKEND_BIN" >&2
+if [ ! -x "$ENGINE_BIN" ]; then
+  echo "Engine executable not found: $ENGINE_BIN" >&2
   exit 1
 fi
 if [ ! -x "$APP_BIN" ]; then
@@ -177,14 +177,14 @@ if [ ! -x "$APP_BIN" ]; then
   exit 1
 fi
 
-BACKEND_LOG="$DATA_DIR/backend.log"
-"$BACKEND_BIN" --no-static >>"$BACKEND_LOG" 2>&1 &
-BACKEND_PID=$!
+ENGINE_LOG="$DATA_DIR/engine.log"
+"$ENGINE_BIN" --no-static >>"$ENGINE_LOG" 2>&1 &
+ENGINE_PID=$!
 
 cleanup() {
-  if kill -0 "$BACKEND_PID" 2>/dev/null; then
-    kill "$BACKEND_PID" 2>/dev/null || true
-    wait "$BACKEND_PID" 2>/dev/null || true
+  if kill -0 "$ENGINE_PID" 2>/dev/null; then
+    kill "$ENGINE_PID" 2>/dev/null || true
+    wait "$ENGINE_PID" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT
@@ -193,9 +193,9 @@ trap 'exit 143' TERM
 
 if command -v curl >/dev/null 2>&1; then
   for _ in $(seq 1 40); do
-    if ! kill -0 "$BACKEND_PID" 2>/dev/null; then
-      echo "Backend exited early; see $BACKEND_LOG" >&2
-      tail -n 20 "$BACKEND_LOG" >&2 || true
+    if ! kill -0 "$ENGINE_PID" 2>/dev/null; then
+      echo "Engine exited early; see $ENGINE_LOG" >&2
+      tail -n 20 "$ENGINE_LOG" >&2 || true
       exit 1
     fi
     if curl -fsS "http://127.0.0.1:${CLAUDE_CLONE_PORT:-8787}/api/health" >/dev/null 2>&1; then
@@ -266,7 +266,7 @@ Maintainer: Claude Desktop Clone contributors <noreply@localhost>
 Depends: libgtk-3-0, libx11-6, libxtst6
 Recommends: python3
 Description: Cross-platform Claude Desktop clone (Flutter + Rust)
- Local AI desktop client with a bundled Rust backend, MCP connectors,
+ Local AI desktop client with a bundled Rust engine, MCP connectors,
  skills, projects, artifacts and computer-use tools.
 CONTROL
     chmod 0644 "$DEB_ROOT/DEBIAN/control"

@@ -34,7 +34,7 @@ class ModelsTab extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                'Connect Anthropic and OpenAI-compatible endpoints. The backend streams responses, thinking, and tool calls from each endpoint.',
+                'Connect Anthropic and OpenAI-compatible endpoints. The engine streams responses, thinking, and tool calls from each endpoint.',
                 style: TextStyle(fontSize: 13.5, color: c.muted, height: 1.45),
               ),
             ),
@@ -45,6 +45,24 @@ class ModelsTab extends StatelessWidget {
               label: const Text('Add endpoint'),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(11),
+          decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: c.border)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.info_outline_rounded, size: 16, color: c.muted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'API keys are stored locally in the engine database. Use an Anthropic API key for the Messages API, or any OpenAI-compatible key / local server (no key required for most local models). OAuth tokens can be pasted as the API key when supported by the provider.',
+                  style: TextStyle(fontSize: 12.3, color: c.muted, height: 1.4),
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 16),
         if (state.endpoints.isEmpty)

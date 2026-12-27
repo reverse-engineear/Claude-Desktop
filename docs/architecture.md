@@ -2,12 +2,12 @@
 
 The clone is split into two processes:
 
-- **Backend** — Rust (`axum` + `tokio` + `rusqlite` + `reqwest`): owns persistence, provider
+- **Engine** — Rust (`axum` + `tokio` + `rusqlite` + `reqwest`): owns persistence, provider
   streaming, the agent/tool loop, MCP connections, skills, attachments, the filesystem
   browser and the local HTTP/SSE/WebSocket API.
 - **Frontend** — Flutter desktop app (Windows and Linux targets, generated with
   `flutter create --platforms=linux,windows`): owns all presentation and talks to the
-  backend over HTTP + SSE.
+  engine over HTTP + SSE.
 
 ```
 ┌──────────────────────────── Flutter desktop app ────────────────────────────┐
@@ -16,7 +16,7 @@ The clone is split into two processes:
                                     │ REST /api/*  ·  POST /api/chat/stream (SSE)
                                     │ WS /api/ws    ·  POST /api/chat (non-streaming)
 ┌───────────────────────────────────▼──────────────────────────────────────────┐
-│                          Rust backend (axum, 127.0.0.1:8787)                 │
+│                          Rust engine (axum, 127.0.0.1:8787)                 │
 │  api.rs ── HTTP/SSE/WS/static handlers                                       │
 │  agent.rs ── chat pipeline: context assembly, streaming loop, tool loop      │
 │  providers.rs ── Anthropic Messages SSE + OpenAI Chat Completions SSE        │
@@ -30,7 +30,7 @@ The clone is split into two processes:
         endpoints (configurable base URL)  user-configured servers)
 ```
 
-## Backend modules
+## Engine modules
 
 | File | Responsibility |
 | --- | --- |
@@ -193,7 +193,7 @@ requests, clipboard tools and app grants).
   background control; accessibility element lists are coarse (window + named child
   windows, no UIA/AX trees); `app_menu` is Windows-only; display switching is best-effort
   (XRandR on Linux / monitor enumeration on Windows, primary fallback); X11 Unicode typing
-  uses temporary keycode remapping; Windows backend is implemented but not exercised in
+  uses temporary keycode remapping; Windows engine is implemented but not exercised in
   this Linux test environment.
 
 ## Incognito chats
@@ -201,7 +201,7 @@ requests, clipboard tools and app grants).
 - `incognito: true` creates a conversation kept only in `AppState.incognito: HashMap<String, IncognitoChat>`.
 - It can be continued by id and exported during the process lifetime, and appears in
   `GET /api/conversations?include_incognito=true`; the normal list hides it.
-- Nothing is written to SQLite (messages, artifacts, titles). On backend restart the
+- Nothing is written to SQLite (messages, artifacts, titles). On engine restart the
   conversation is gone. The ID is generated in memory.
 - Note: built-in tools run normally, so an incognito chat can still explicitly call
   `remember` if memory is enabled — the UI hides the memory toggle in incognito drafts.
@@ -246,7 +246,7 @@ platform user data directory (`AppState::default_data_dir`, e.g.
 | `lib/main.dart` | App entry, `ClaudeCloneApp`, binds `AppState` + `AppScope`, applies theme. |
 | `lib/theme.dart` | Warm light/dark `AppColors`, `buildTheme`, effort levels/labels. |
 | `lib/api.dart` | `ApiClient` for JSON endpoints and the SSE parser (`streamChat`) for `/api/chat/stream`. |
-| `lib/models.dart` | Dart mirrors of backend models plus `ChatEvent`, `LiveState`, `LiveBlock`. |
+| `lib/models.dart` | Dart mirrors of engine models plus `ChatEvent`, `LiveState`, `LiveBlock`. |
 | `lib/app_state.dart` | Central `ChangeNotifier`: bootstrap, loaders, section routing, chat send/regenerate, live event application, selection/endpoint/model sync, skills/MCP/projects/memories/fs/settings helpers. |
 | `lib/screens/home_shell.dart` | Boot/error screens, responsive sidebar + content routing, keyboard shortcuts (`Ctrl/Cmd+K`, `B`, `,`, `Esc`). |
 | `lib/screens/chat_view.dart` | Empty-state welcome + suggestions, message list, live streaming blocks, workspace panel, composer. |
@@ -260,7 +260,7 @@ platform user data directory (`AppState::default_data_dir`, e.g.
 | `lib/screens/customize_view.dart` | Tabbed Customize: Skills, Connectors, Models & endpoints, Memories. |
 | `lib/screens/models_tab.dart` | Endpoint cards, add/edit dialog, test connection, refresh models, delete. |
 | `lib/screens/connectors_tab.dart` | MCP server cards, status, tools/resources/prompts browser, test tool calls/resource reads/prompt fetches, JSON import. |
-| `lib/screens/settings_view.dart` | Theme, name, send-on-enter, default endpoint/model/thinking/effort, custom instructions, memory/fetch/thinking/tool toggles, backend info. |
+| `lib/screens/settings_view.dart` | Theme, name, send-on-enter, default endpoint/model/thinking/effort, custom instructions, memory/fetch/thinking/tool toggles, engine info. |
 
 State flow: `AppState.bootstrap()` loads settings, endpoints, models, projects,
 conversations, skills, MCP servers, artifacts and memories in parallel, then selects a
@@ -271,7 +271,7 @@ conversation.
 
 ## Configuration
 
-Backend environment variables:
+Engine environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -279,7 +279,7 @@ Backend environment variables:
 | `CLAUDE_CLONE_PORT` | `8787` | Bind port |
 | `CLAUDE_CLONE_DATA_DIR` | platform data dir | SQLite + demo MCP directory |
 | `CLAUDE_CLONE_STATIC_DIR` | auto-detected `frontend/build/web` | Optional static bundle |
-| `RUST_LOG` | `info,claude_desktop_clone_backend=debug,tower_http=warn` | Log filter |
+| `RUST_LOG` | `info,claude_clone_engine=debug,tower_http=warn` | Log filter |
 
 CLI flags mirror these: `--host`, `--port`/`-p`, `--data-dir`, `--static-dir`,
 `--no-static`, `-V`/`--version`, `-h`/`--help`.
@@ -290,6 +290,6 @@ build time with `--dart-define=API_BASE_URL=http://host:port`. The platform runn
 `flutter create --platforms=linux,windows`); the project can be opened directly in Android
 Studio from the `frontend/` folder.
 
-Windows helpers: `scripts/build-backend.ps1`, `scripts/run-backend.ps1` and
-`scripts/build-frontend.ps1` (PowerShell). Linux helpers: `scripts/build-backend.sh`,
-`scripts/run-backend.sh` and `scripts/build-frontend.sh [linux|windows]`.
+Windows helpers: `scripts/build-engine.ps1`, `scripts/run-engine.ps1` and
+`scripts/build-frontend.ps1` (PowerShell). Linux helpers: `scripts/build-engine.sh`,
+`scripts/run-engine.sh` and `scripts/build-frontend.sh [linux|windows]`.

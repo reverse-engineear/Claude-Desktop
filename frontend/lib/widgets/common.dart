@@ -256,3 +256,106 @@ class _LoadingDotsState extends State<LoadingDots> with SingleTickerProviderStat
     );
   }
 }
+
+/// The terracotta Claude starburst mark used in the sidebar and home hero.
+class ClaudeMark extends StatelessWidget {
+  final double size;
+  final Color color;
+
+  const ClaudeMark({super.key, this.size = 24, this.color = const Color(0xFFD97757)});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: _ClaudeMarkPainter(color)),
+    );
+  }
+}
+
+class _ClaudeMarkPainter extends CustomPainter {
+  final Color color;
+  _ClaudeMarkPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = size.width / 2;
+    // Slightly irregular 12-ray starburst reminiscent of Claude's spark mark.
+    const rays = <(double, double)>[
+      (0, 1.0), (30, 0.72), (60, 0.92), (90, 0.78), (120, 0.95), (150, 0.70),
+      (180, 0.94), (210, 0.74), (240, 0.90), (270, 0.76), (300, 0.96), (330, 0.70),
+    ];
+    for (final ray in rays) {
+      final rad = ray.$1 * 3.1415926535 / 180.0;
+      final inner = r * 0.16;
+      final outer = r * ray.$2;
+      paint.strokeWidth = size.width * 0.105;
+      canvas.drawLine(
+        Offset(cx + inner * _cos(rad), cy + inner * _sin(rad)),
+        Offset(cx + outer * _cos(rad), cy + outer * _sin(rad)),
+        paint,
+      );
+    }
+  }
+
+  double _cos(double x) => _sin(x + 1.5707963268);
+  double _sin(double x) {
+    // Taylor approximation good enough for tiny ray angles.
+    var t = x % (2 * 3.1415926535);
+    if (t > 3.1415926535) t -= 2 * 3.1415926535;
+    final x2 = t * t;
+    return t * (1 - x2 / 6 + x2 * x2 / 120 - x2 * x2 * x2 / 5040);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ClaudeMarkPainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// Top-left main-panel switch between the Chat home and the Code landing screen.
+class MainModeSwitch extends StatelessWidget {
+  final String active;
+
+  const MainModeSwitch({super.key, required this.active});
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context, listen: false);
+    final c = AppColors.of(context);
+    Widget btn(IconData icon, bool selected, VoidCallback onTap, String tip) {
+      return Tooltip(
+        message: tip,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: 32,
+            height: 30,
+            decoration: BoxDecoration(
+              color: selected ? c.cardHover : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: selected ? c.border : Colors.transparent),
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, size: 17, color: selected ? c.text : c.muted),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        btn(Icons.chat_bubble_outline_rounded, active == 'chat', () => state.setSection('chat'), 'Chat'),
+        const SizedBox(width: 2),
+        btn(Icons.code_rounded, active == 'code', () => state.setSection('code'), 'Code'),
+      ],
+    );
+  }
+}

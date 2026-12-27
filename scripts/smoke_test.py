@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""End-to-end HTTP/SSE smoke test for the Claude Desktop Clone backend.
+"""End-to-end HTTP/SSE smoke test for the Claude Desktop Clone engine.
 
-Run through scripts/smoke-test.sh, which starts the mock provider and backend.
+Run through scripts/smoke-test.sh, which starts the mock provider and engine.
 """
 import json
 import os
@@ -109,7 +109,7 @@ check("models catalog populated", st == 200 and len(models) >= 20, str(len(model
 st, catalog = req("GET", "/api/catalog")
 check("catalog includes effort levels", st == 200 and "max" in catalog.get("effort_levels", []), str(list(catalog))[:200])
 
-# The demo MCP server may still be starting when the backend becomes healthy.
+# The demo MCP server may still be starting when the engine becomes healthy.
 import time
 mcp_demo = None
 for _ in range(40):

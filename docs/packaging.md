@@ -1,9 +1,9 @@
 # Packaging & releases
 
-Packaged builds bundle the Rust backend and the Flutter desktop UI together so users do
-not need Rust, Flutter, or a separate backend process. Both packaging scripts accept a
+Packaged builds bundle the Rust engine and the Flutter desktop UI together so users do
+not need Rust, Flutter, or a separate engine process. Both packaging scripts accept a
 skip-build flag for repackaging existing release artifacts (`frontend/build/...` and
-`backend/target/release/...`).
+`frontend/engine/target/release/...`).
 
 > **Verification status:** Linux packaging and the Linux CI job were validated on this
 > Linux host (including a `--skip-build` tar.gz and `.deb` dry run). Windows packaging
@@ -16,7 +16,7 @@ Common:
 
 - Rust toolchain (`cargo`) on `PATH` (or `~/.cargo/bin`)
 - Flutter SDK on `PATH` (or set `FLUTTER_BIN=/path/to/flutter`)
-- Python 3 at runtime (optional, recommended): the backend's bundled demo MCP server
+- Python 3 at runtime (optional, recommended): the engine's bundled demo MCP server
   uses `python3` on Linux and `python` on Windows, and Computer Use needs Python 3 with
   X11 libraries on Linux.
 
@@ -68,12 +68,12 @@ The staged folder `dist/claude-desktop-clone-linux-<arch>/` layout:
 ```
 claude-desktop-clone-linux-<arch>/
 ├── bin/
-│   ├── claude-desktop-clone           # Rust backend binary
-│   └── claude-desktop-clone-backend   # same backend binary (explicit name)
+│   ├── claude-desktop-clone           # Rust engine binary
+│   └── claude-desktop-clone-engine   # same engine binary (explicit name)
 ├── frontend/                          # Flutter Linux bundle (data/, lib/, claude_desktop_clone)
 ├── share/applications/claude-desktop-clone.desktop
 ├── claude-desktop-clone.desktop
-├── start.sh                           # backend + app launcher
+├── start.sh                           # engine + app launcher
 └── README.md                          # (LICENSE included if present)
 ```
 
@@ -86,9 +86,9 @@ tar -xzf claude-desktop-clone-linux-arm64.tar.gz
 
 `start.sh` sets `CLAUDE_CLONE_DATA_DIR` to
 `${CLAUDE_CLONE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/claude-desktop-clone}`,
-starts the backend with `--no-static` in the background (log:
-`<data_dir>/backend.log`), waits for `/api/health` when `curl` is available, launches
-the Flutter app, and stops the backend when the app exits. Extra arguments are passed to
+starts the engine with `--no-static` in the background (log:
+`<data_dir>/engine.log`), waits for `/api/health` when `curl` is available, launches
+the Flutter app, and stops the engine when the app exits. Extra arguments are passed to
 the Flutter app.
 
 The `.deb` installs the same tree under `/opt/claude-desktop-clone`, adds a
@@ -114,7 +114,7 @@ Run from PowerShell at the repository root:
 Outputs:
 
 - `dist\claude-desktop-clone-windows-<arch>\` staging folder:
-  - `bin\claude-desktop-clone-backend.exe`
+  - `bin\claude-desktop-clone-engine.exe`
   - `frontend\` — all Flutter Windows runner Release files (`claude_desktop_clone.exe`,
     DLLs, `data\`)
   - `start.ps1` and `start.cmd` launchers
@@ -130,9 +130,9 @@ Run from an extracted folder:
 ```
 
 `start.ps1` exports `CLAUDE_CLONE_DATA_DIR` (default `%APPDATA%\claude-desktop-clone`),
-starts `bin\claude-desktop-clone-backend.exe --no-static` hidden with logs in the data
-dir (`backend.log`, `backend.err.log`), launches
-`frontend\claude_desktop_clone.exe`, waits for it to exit, and terminates the backend.
+starts `bin\claude-desktop-clone-engine.exe --no-static` hidden with logs in the data
+dir (`engine.log`, `engine.err.log`), launches
+`frontend\claude_desktop_clone.exe`, waits for it to exit, and terminates the engine.
 `start.cmd` is a thin wrapper that runs `start.ps1` with
 `-ExecutionPolicy Bypass`.
 
@@ -158,12 +158,12 @@ folder.
 
 - **Linux (`ubuntu-latest`)** — installs Rust stable, Flutter stable and apt build/runtime
   dependencies (`clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev python3 xvfb
-  libx11-6 libxtst6`); runs `cargo test --test core` in `backend`; builds the backend
+  libx11-6 libxtst6`); runs `cargo test --test core` in `frontend/engine`; builds the engine
   release; runs `flutter pub get`, `flutter analyze`, `flutter test`, and
   `flutter build linux --release` in `frontend`; runs `bash scripts/smoke-test.sh`; and
   runs `python3 scripts/test_computer_use.py` (which starts its own Xvfb display).
 - **Windows (`windows-latest`, PowerShell default shell)** — installs Rust stable and
-  Flutter stable; runs `cargo test --test core` in `backend`; runs `flutter pub get`,
+  Flutter stable; runs `cargo test --test core` in `frontend/engine`; runs `flutter pub get`,
   `flutter analyze`, `flutter test`, and `flutter build windows --release` in `frontend`.
   All steps use PowerShell-native commands; no Bash-specific steps are used.
 

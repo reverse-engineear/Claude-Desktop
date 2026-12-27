@@ -1,11 +1,11 @@
 # HTTP, SSE and WebSocket API
 
-The backend listens on `http://127.0.0.1:8787` by default and exposes every route under
+The engine listens on `http://127.0.0.1:8787` by default and exposes every route under
 `/api`. Requests and responses are JSON (`Content-Type: application/json`) unless noted.
 Errors use a non-2xx status and `{"error": "message"}`.
 
 CORS is permissive so the desktop app (or a browser during development) can connect from
-any origin. There is no authentication layer: bind the backend to `127.0.0.1` unless you
+any origin. There is no authentication layer: bind the engine to `127.0.0.1` unless you
 intend to expose it on a trusted network.
 
 ## Health, settings and catalog
@@ -79,7 +79,7 @@ Project `instructions` are injected into the system prompt of chats in that proj
 | PUT | `/api/conversations/{id}` | partial `ConversationUpdate` | `Conversation` |
 | DELETE | `/api/conversations/{id}` | — | `{ok: true}` (messages cascade; incognito removed from memory) |
 | GET | `/api/conversations/{id}/export` | — | `text/markdown` attachment |
-| POST | `/api/conversations/{id}/cancel` | — | `{ok: true, cancelling: true}` — asks the active backend turn (if any) to stop; always 200 |
+| POST | `/api/conversations/{id}/cancel` | — | `{ok: true, cancelling: true}` — asks the active engine turn (if any) to stop; always 200 |
 | POST | `/api/chat/cancel` | `{conversation_id}` | Alias of the cancel route; `400` when `conversation_id` is missing |
 
 `Conversation` fields: `id`, `title`, `project_id`, `endpoint_id`, `model`,
@@ -108,13 +108,13 @@ Block types (`blocks`, tagged by `type`):
 
 `ConversationDetail` is a flattened conversation object with an added `messages` array.
 In incognito conversations the data comes from process memory; the detail endpoint works
-for incognito IDs while the backend is running.
+for incognito IDs while the engine is running.
 
 `GET /api/conversations?q=<text>` searches conversation titles and serialized message
 blocks with a case-insensitive substring match (SQLite `instr(lower(...))`; ASCII
 case-folding), composed with `project_id`/`mode` filters; incognito results are included
 only with `include_incognito=true`. Use `POST /api/conversations/{id}/cancel` to stop a
-running streaming turn: the backend aborts the provider stream, persists/emits partial
+running streaming turn: the engine aborts the provider stream, persists/emits partial
 assistant blocks, and ends the stream with `done` containing `"cancelled": true`.
 
 ## Chat
@@ -282,7 +282,7 @@ The seeded **`Computer Use`** stdio server runs `python3 <data_dir>/computer_use
 `app_bring_to_current_space`. Direct calls to this server return `403` until
 `computer_use_enabled` is true; in chats its tools are additionally hidden unless the
 conversation `permission_mode` is `full`. Chat tool results may carry `images` (see
-`tool_result` above); the backend forwards MCP image content to both provider families.
+`tool_result` above); the engine forwards MCP image content to both provider families.
 
 ## Memories
 
@@ -318,6 +318,6 @@ workspace; the **model-facing** file tools in chats are sandboxed by
 
 ## Static files (optional)
 
-The backend can serve a built Flutter web bundle if `--static-dir`/`CLAUDE_CLONE_STATIC_DIR`
+The engine can serve a built Flutter web bundle if `--static-dir`/`CLAUDE_CLONE_STATIC_DIR`
 (or auto-detected `frontend/build/web`) exists. The Linux desktop deliverable does not use
 this; it talks to the API directly.

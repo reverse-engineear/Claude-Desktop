@@ -50,11 +50,16 @@ class _ClaudeCloneAppState extends State<ClaudeCloneApp> {
         animation: _state,
         builder: (context, _) {
           return MaterialApp(
-            title: 'Claude Desktop Clone',
+            title: 'Claude',
             debugShowCheckedModeBanner: false,
             theme: buildTheme(AppColors.light),
             darkTheme: buildTheme(AppColors.dark),
             themeMode: _themeMode(_state.settings),
+            builder: (context, child) {
+              final lang = _state.settings.language.toLowerCase();
+              final rtl = lang.startsWith('ar') || lang.startsWith('he') || lang.startsWith('ur') || lang.startsWith('fa');
+              return Directionality(textDirection: rtl ? TextDirection.rtl : TextDirection.ltr, child: child ?? const SizedBox.shrink());
+            },
             home: const HomeShell(),
           );
         },

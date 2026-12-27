@@ -1,7 +1,7 @@
 # Claude Desktop Clone
 
 A cross-platform desktop client modeled on Claude Desktop, built as a **Flutter** desktop
-app with a **Rust** backend. The backend speaks both the **Anthropic Messages API** and
+app with a **Rust** engine. The engine speaks both the **Anthropic Messages API** and
 **OpenAI-compatible Chat Completions** (OpenAI, Ollama, LM Studio, vLLM, OpenRouter, any
 local server), manages **MCP connectors**, **skills**, **projects**, **conversations**,
 **artifacts**, **memories**, and sandboxed workspace tools. **Windows and Linux** desktop
@@ -25,14 +25,16 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
 - **Agent tool loop** — built-in tools (`read_file`, `write_file`, `edit_file`,
   `list_directory`, `search_files`, `run_command`, `fetch_url`, `remember`,
   `list_skills`, `load_skill`) plus every tool from connected MCP servers.
-- **Computer use (MCP)** — bundled `Computer Use` MCP server with 42 tools modeled on
+- **Computer use (MCP)** — bundled `Computer Use` MCP server with 67 tools modeled on
   Claude Desktop's computer-use surface: screenshots/zoom as images returned to the model,
-  mouse clicks/drags/scroll/move, typing and key chords, clipboard, app-scoped
-  screenshots/element lists/app control, batch actions, access allowlist and full control
-  requests. Opt-in via **Settings → Computer use** and usable only in **Full access** chats.
+  mouse clicks/drags/scroll/move, typing and key chords, clipboard, browser automation and
+  page reading, Android/emulator device tools via ADB, Windows accessibility trees,
+  app-scoped screenshots/element lists/app control, voice read-aloud/dictation, batch
+  actions, access allowlist and full control requests. Opt-in via **Settings → Computer use**
+  and usable only in **Full access** chats.
 - **Workspace & permissions** — Chat / Code / Cowork modes with a workspace folder picker,
   file tree, editor, and permission modes (`ask`, `accept_edits`, `full`) enforced by the
-  backend; all model file access is sandboxed to the workspace.
+  engine; all model file access is sandboxed to the workspace.
 - **MCP connectors** — stdio and HTTP/SSE servers, connect/disconnect, live status,
   tool/resource/prompt browsers with test calls, Claude Desktop config JSON import, and a
   bundled demo stdio server (`echo`, `get_time`, `calculate`, notes tools/resources/prompt).
@@ -42,15 +44,28 @@ the official Claude Desktop Linux package — see [`docs/rea-findings.md`](docs/
 - **Projects, artifacts, memories** — project instructions injected into chats; fenced
   code blocks surfaced in a dedicated artifact browser; persistent memories editable in
   Customize or saved by the `remember` tool.
-- **Incognito chats** — kept only in backend memory, excluded from SQLite and the normal
+- **Incognito chats** — kept only in engine memory, excluded from SQLite and the normal
   conversation list, gone after restart.
 - **Persistence** — SQLite (WAL) in the data directory; conversations, messages, settings,
   endpoints, skills, MCP configs, projects and memories survive restarts.
 - **Chat management** — server-side **Stop** aborts streaming mid-turn and keeps partial
   output, conversation **search** across titles and message content, regenerate, Markdown
   export, projects, artifacts and incognito chats.
+- **Expanded Claude Desktop parity** — plugins/extensions directory, marketplaces and
+  custom plugin installs; response styles; local account profile and usage dashboard;
+  scheduled tasks with background runner and run history; web search, deep research and
+  page fetch; project knowledge files; message edit/delete/branch, feedback and sharing;
+  saved artifacts, rendered previews, find-in-artifact, export and open-in-browser;
+  interactive tool approvals in Ask mode; Code/Cowork workspace tabs for Files, Git
+  Changes/Diff, Terminal and Preview with file search/create/rename/delete; Quick Entry,
+  Command Palette, Side Chat and Notifications; voice speak/dictation hooks; full
+  export/import plus JSON/ADMX/plist configuration templates and Claude Code session
+  import; diagnostics, cache cleanup, reset and update checks; 42-locale registry with
+  RTL support; MCP reload/logs, prompt caching, retries, OpenAI Responses API and richer
+  MCP transports.
 - **Warm light/dark UI** — collapsible sidebar, keyboard shortcuts (`Ctrl/Cmd+K`, `B`,
-  `,`, `Esc`), Enter to send / Shift+Enter newline, settings screen, responsive layout.
+  `,`, `Esc`, `Ctrl/Cmd+Shift+P/K/S`), Enter to send / Shift+Enter newline, settings screen,
+  responsive layout.
 
 ## Screenshots
 
@@ -68,35 +83,35 @@ installed.
 
 Prerequisites:
 
-- **Rust** (`cargo`) for the backend and **Flutter SDK** (3.47+ / Dart 3.13+, required by
+- **Rust** (`cargo`) for the engine and **Flutter SDK** (3.47+ / Dart 3.13+, required by
   the resolved `material_ui` 1.14 dependency; developed on 3.52/Dart 3.15 and CI tracks
   stable).
 - **Linux desktop:** `clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev`.
 - **Windows desktop:** Windows 10/11 and Visual Studio 2022 with the
   **Desktop development with C++** workload (includes CMake and the Windows SDK).
-- **Python 3** (optional, for the seeded demo MCP server; on Windows the backend runs
+- **Python 3** (optional, for the seeded demo MCP server; on Windows the engine runs
   `python`, on Linux/macOS `python3`).
 
 Steps:
 
-1. **Start the Rust backend first** (it listens on `http://127.0.0.1:8787`):
+1. **Start the Rust engine first** (it listens on `http://127.0.0.1:8787`):
 
    Windows (PowerShell):
 
    ```powershell
-   .\scripts\build-backend.ps1 --release
-   .\scripts\run-backend.ps1
+   .\scripts\build-engine.ps1 --release
+   .\scripts\run-engine.ps1
    ```
 
    Linux:
 
    ```bash
-   scripts/build-backend.sh --release
-   scripts/run-backend.sh
+   scripts/build-engine.sh --release
+   scripts/run-engine.sh
    ```
 
-   The backend can also be started from any terminal with
-   `cargo run --release --manifest-path backend/Cargo.toml`.
+   The engine can also be started from any terminal with
+   `cargo run --release --manifest-path frontend/engine/Cargo.toml`.
 
 2. **Open `frontend/` in Android Studio** (File → Open → select the `frontend` folder,
    not the repository root). Wait for pub get / indexing to finish. The Flutter device
@@ -126,7 +141,7 @@ Steps:
    - Linux: `frontend/build/linux/<arch>/release/bundle/claude_desktop_clone`
    - Windows: `frontend\build\windows\x64\runner\Release\claude_desktop_clone.exe`
 
-   The app connects to `http://127.0.0.1:8787` by default. Point it at another backend at
+   The app connects to `http://127.0.0.1:8787` by default. Point it at another engine at
    build/run time with `--dart-define=API_BASE_URL=http://host:port` (for example
    `flutter run -d windows --dart-define=API_BASE_URL=http://127.0.0.1:8787`).
 
@@ -135,8 +150,8 @@ Steps:
    or point `base_url` at a local server, press **Test**, and set it as default (or pick a
    model from the composer's model menu). Then start chatting.
 
-If the backend is not running, the app shows a "Cannot reach the backend" screen with a
-**Retry connection** button; start the backend and retry.
+If the engine is not running, the app shows a "Cannot reach the engine" screen with a
+**Retry connection** button; start the engine and retry.
 
 > **Platform status:** the Linux desktop build is built and exercised end-to-end in this
 > repository's test environment. The Windows runner and cross-platform Rust code paths
@@ -156,7 +171,7 @@ A prebuilt Linux arm64 bundle from the verification run is at
 
 ## Packaging & releases
 
-Build self-contained desktop packages that bundle the Rust backend and Flutter app with a
+Build self-contained desktop packages that bundle the Rust engine and Flutter app with a
 launcher, data directory handling and cleanup on exit. See
 [`docs/packaging.md`](docs/packaging.md) for prerequisites, layout and installer details.
 
@@ -175,12 +190,12 @@ scripts/package-linux.sh --skip-build --deb   # also build a .deb (needs dpkg-de
 ISCC.exe scripts\package-windows.iss
 ```
 
-Linux packages include `bin/claude-desktop-clone` (backend),
-`bin/claude-desktop-clone-backend`, `frontend/` (Flutter bundle), `start.sh` and a
+Linux packages include `bin/claude-desktop-clone` (engine),
+`bin/claude-desktop-clone-engine`, `frontend/` (Flutter bundle), `start.sh` and a
 `.desktop` entry. `start.sh` stores data in
-`${XDG_DATA_HOME:-$HOME/.local/share}/claude-desktop-clone` and manages the backend
+`${XDG_DATA_HOME:-$HOME/.local/share}/claude-desktop-clone` and manages the engine
 process. Windows packages include `frontend\` (Flutter Release files),
-`bin\claude-desktop-clone-backend.exe`, `start.ps1` / `start.cmd`, and default the data
+`bin\claude-desktop-clone-engine.exe`, `start.ps1` / `start.cmd`, and default the data
 directory to `%APPDATA%\claude-desktop-clone`.
 
 Packaged builds and the Inno Setup installer are **unsigned** unless you configure
@@ -192,7 +207,7 @@ environment.
 ## Computer use (MCP)
 
 The bundled **Computer Use** connector is seeded on first run as a stdio MCP server
-(`<data_dir>/computer_use_mcp.py`, embedded in the backend binary) and is disabled for
+(`<data_dir>/computer_use_mcp.py`, embedded in the engine binary) and is disabled for
 chats by default. It mirrors the tool surface observed in Claude Desktop's computer-use
 MCP (screenshots, zoom, cursor, clicks, drags, scroll, type, key, clipboards, apps,
 batch, access control).
@@ -245,7 +260,7 @@ Safety and platform notes:
   `xclip`/`xsel`; Unicode typing on X11 uses a temporary keycode remap that can fail on
   unusual layouts. This is an independent implementation, not Anthropic's native helper.
 
-### Backend CLI and environment
+### Engine CLI and environment
 
 ```
 claude-desktop-clone [--host HOST] [--port PORT] [--data-dir DIR]
@@ -258,7 +273,7 @@ claude-desktop-clone [--host HOST] [--port PORT] [--data-dir DIR]
 | `CLAUDE_CLONE_PORT` | `--port`, `-p` | `8787` |
 | `CLAUDE_CLONE_DATA_DIR` | `--data-dir` | platform user data dir |
 | `CLAUDE_CLONE_STATIC_DIR` | `--static-dir` | optional built web bundle |
-| `RUST_LOG` | — | `info,claude_desktop_clone_backend=debug,tower_http=warn` |
+| `RUST_LOG` | — | `info,claude_clone_engine=debug,tower_http=warn` |
 
 `--no-static` disables serving a static bundle entirely (used when running the desktop
 app). `--static-dir` is only needed if you also want a browser-served frontend; the
@@ -267,13 +282,13 @@ desktop apps do not require it.
 ## Testing
 
 ```bash
-# Backend unit/integration tests (mock Anthropic & OpenAI SSE servers, DB, sandbox, tools)
-cd backend && cargo test --test core
+# Engine unit/integration tests (mock Anthropic & OpenAI SSE servers, DB, sandbox, tools)
+cd frontend/engine && cargo test --test core
 
 # Frontend static analysis and widget tests
 cd frontend && flutter analyze && flutter test
 
-# End-to-end smoke test: mock provider + fresh backend + full API/tool/incognito/restart checks
+# End-to-end smoke test: mock provider + fresh engine + full API/tool/incognito/restart checks
 bash scripts/smoke-test.sh
 
 # Computer Use MCP E2E test (starts its own Xvfb on Linux; 41 checks)
@@ -281,17 +296,17 @@ python3 scripts/test_computer_use.py
 ```
 
 The smoke test starts `scripts/mock_provider.py` (a fake Anthropic/OpenAI SSE provider)
-and a backend on temporary ports/data dir, then exercises chat streaming for both
+and a engine on temporary ports/data dir, then exercises chat streaming for both
 provider types, tool calls (`remember`, `write_file`, MCP `echo`/`calculate`), thinking
 blocks, artifact extraction, projects, skills, incognito isolation, workspace permissions,
-and persistence across a backend restart. The full log of the last verified run was 85
+and persistence across a engine restart. The full log of the last verified run was 85
 checks before restart + 6 checks after restart, all passing.
 
 ### Continuous integration
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pushes and pull requests:
 
-- **Linux (`ubuntu-latest`)** — `cargo test --test core`, backend release build,
+- **Linux (`ubuntu-latest`)** — `cargo test --test core`, engine release build,
   `flutter pub get`/`analyze`/`test`, `flutter build linux --release`,
   `bash scripts/smoke-test.sh`, and `python3 scripts/test_computer_use.py` (with Xvfb and
   the GTK/X11 apt dependencies installed).
@@ -305,7 +320,7 @@ On a headless Linux box:
 
 ```bash
 Xvfb :77 -screen 0 1400x900x24 &
-CLAUDE_CLONE_DATA_DIR=/tmp/claude-data ./backend/target/release/claude-desktop-clone --no-static &
+CLAUDE_CLONE_DATA_DIR=/tmp/claude-data ./frontend/engine/target/release/claude-desktop-clone --no-static &
 DISPLAY=:77 ./frontend/build/linux/arm64/release/bundle/claude_desktop_clone &
 ```
 
@@ -313,24 +328,7 @@ DISPLAY=:77 ./frontend/build/linux/arm64/release/bundle/claude_desktop_clone &
 
 ```
 claude-desktop-clone/
-├── backend/                 Rust backend (axum + tokio + rusqlite + reqwest)
-│   ├── src/
-│   │   ├── main.rs          CLI/env startup
-│   │   ├── lib.rs           router + server
-│   │   ├── api.rs           /api/* routes, SSE/WS chat, static files
-│   │   ├── agent.rs         chat pipeline, system prompt, tool loop, persistence
-│   │   ├── providers.rs     Anthropic + OpenAI streaming & model discovery
-│   │   ├── tools.rs         built-in tools, workspace sandbox, permissions
-│   │   ├── mcp.rs           MCP client manager (stdio + HTTP/SSE)
-│   │   ├── attachments.rs   image/PDF/text attachment resolution
-│   │   ├── db.rs            SQLite schema + CRUD + artifacts
-│   │   ├── seed.rs          first-run defaults, skills, demo MCP
-│   │   ├── state.rs         AppState + incognito store
-│   │   └── models.rs        shared serde models + catalog
-│   ├── scripts/demo_mcp.py  bundled demo MCP server (embedded at build time)
-│   └── scripts/computer_use_mcp.py  bundled Computer Use MCP server (42 tools, ctypes)
-│   └── tests/core.rs        integration tests with mock providers
-├── frontend/                Flutter desktop app
+├── frontend/                Flutter desktop app + Rust engine (open this in Android Studio)
 │   ├── lib/
 │   │   ├── main.dart        app entry
 │   │   ├── app_state.dart   ChangeNotifier state + chat streaming
@@ -338,15 +336,36 @@ claude-desktop-clone/
 │   │   ├── models.dart      Dart data models
 │   │   ├── theme.dart       colors/theme
 │   │   ├── screens/         home_shell, chat_view, projects, artifacts,
-│   │   │                    customize (skills/connectors/models/memories), settings
+│   │   │                    scheduled_view, plugins/styles, customize, settings
 │   │   └── widgets/         composer, message_view, markdown_view, sidebar,
-│   │                        workspace_panel, common
+│   │                        workspace_panel, command_palette, quick_entry, common
 │   ├── linux/               Linux runner (GTK 3, CMake; flutter create --platforms=linux)
 │   ├── windows/             Windows runner (Win32/C++, CMake; flutter create --platforms=windows)
-│   └── test/                widget tests
+│   ├── test/                widget tests
+│   └── engine/              Rust engine (axum + tokio + rusqlite + reqwest)
+│       ├── src/
+│       │   ├── main.rs          CLI/env startup
+│       │   ├── lib.rs           router + server
+│       │   ├── api.rs           /api/* routes, SSE/WS chat, static files
+│       │   ├── agent.rs         chat pipeline, system prompt, tool loop, persistence
+│       │   ├── providers.rs     Anthropic + OpenAI streaming & model discovery
+│       │   ├── tools.rs         built-in tools, workspace sandbox, permissions
+│       │   ├── mcp.rs           MCP client manager (stdio + HTTP/SSE)
+│       │   ├── attachments.rs   image/PDF/text attachment resolution
+│       │   ├── db.rs            SQLite schema + CRUD + artifacts
+│       │   ├── seed.rs          first-run defaults, skills, demo MCP
+│       │   ├── features.rs      plugins, styles, account/usage, export/import, diagnostics
+│       │   ├── scheduler.rs     scheduled tasks + background runner
+│       │   ├── workspace.rs     git, terminal, file ops, previews
+│       │   ├── web.rs           web search, fetch, deep research
+│       │   ├── state.rs         AppState + incognito store
+│       │   └── models.rs        shared serde models + catalog
+│       ├── scripts/demo_mcp.py  bundled demo MCP server (embedded at build time)
+│       ├── scripts/computer_use_mcp.py  bundled Computer Use MCP server (67 tools, ctypes)
+│       └── tests/core.rs        integration tests with mock providers
 ├── scripts/
-│   ├── build-backend.sh / .ps1   cargo build helper (Bash / PowerShell)
-│   ├── run-backend.sh / .ps1     start backend (release if built, else debug)
+│   ├── build-engine.sh / .ps1   cargo build helper (Bash / PowerShell)
+│   ├── run-engine.sh / .ps1     start engine (release if built, else debug)
 │   ├── build-frontend.sh         pub get, analyze, test, flutter build linux|windows
 │   ├── build-frontend.ps1        Windows PowerShell build (default target: windows)
 │   ├── package-linux.sh     Linux tar.gz (+ optional .deb) packager
@@ -354,7 +373,8 @@ claude-desktop-clone/
 │   ├── package-windows.iss  optional Inno Setup installer template
 │   ├── mock_provider.py     mock Anthropic/OpenAI SSE provider
 │   ├── smoke_test.py        end-to-end API assertions
-│   ├── smoke-test.sh        orchestrates mock + backend + restart check
+│   ├── smoke_extended.py    extended feature API assertions
+│   ├── smoke-test.sh        orchestrates mock + engine + restart check
 │   ├── test_computer_use.py Computer Use MCP E2E test (uses Xvfb on Linux)
 ├── .github/workflows/ci.yml  Linux + Windows CI (tests, builds, smoke, computer use)
 ├── docs/
@@ -378,6 +398,13 @@ claude-desktop-clone/
 
 ## Known limitations
 
+- **Local-first substitutes** — accounts, usage limits, plugin directory, remote pairing,
+  and update checks are implemented locally rather than backed by Anthropic cloud services.
+  Plugin installs register manifest metadata and permissions; arbitrary third-party plugin
+  code is not executed. Cowork remains a local agent mode rather than a hardware-isolated
+  VM. Browser/device tools require a desktop browser, Python 3, and ADB for device actions;
+  dictation/read-aloud require OS speech engines (Windows System.Speech, `spd-say`/`espeak`,
+  or macOS `say`).
 - **Streaming cancel** — the Stop button aborts the in-flight provider stream and keeps
   partial output; a built-in tool already executing (for example a long `run_command`)
   may finish before the turn stops.

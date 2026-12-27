@@ -21,7 +21,7 @@ String defaultApiBase() {
     if (origin.isNotEmpty && origin != 'null') return origin;
     return 'http://127.0.0.1:8787';
   }
-  // Windows and Linux desktop only: the backend runs on the same machine.
+  // Windows and Linux desktop only: the engine runs on the same machine.
   return 'http://127.0.0.1:8787';
 }
 
@@ -82,9 +82,9 @@ class ApiClient {
     } on ApiException {
       rethrow;
     } on TimeoutException {
-      throw ApiException('The backend did not respond in time. Is it running at $baseUrl?');
+      throw ApiException('The engine did not respond in time. Is it running at $baseUrl?');
     } catch (e) {
-      throw ApiException('Cannot reach the backend at $baseUrl. Start it with `cargo run` in backend/. ($e)');
+      throw ApiException('Cannot reach the engine at $baseUrl. Start it with `cargo run` in engine/. ($e)');
     }
   }
 
@@ -100,7 +100,7 @@ class ApiClient {
     try {
       req = http.Request('POST', _uri('/api/chat/stream'));
     } catch (e) {
-      throw ApiException('Invalid backend URL: $baseUrl');
+      throw ApiException('Invalid engine URL: $baseUrl');
     }
     req.headers['content-type'] = 'application/json';
     req.headers['accept'] = 'text/event-stream';
@@ -110,7 +110,7 @@ class ApiClient {
     try {
       resp = await _client.send(req);
     } catch (e) {
-      throw ApiException('Cannot reach the backend at $baseUrl. ($e)');
+      throw ApiException('Cannot reach the engine at $baseUrl. ($e)');
     }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       final text = await resp.stream.bytesToString();
@@ -152,7 +152,7 @@ class ApiClient {
     } on ApiException {
       rethrow;
     } catch (e) {
-      throw ApiException('Cannot reach the backend at $baseUrl. ($e)');
+      throw ApiException('Cannot reach the engine at $baseUrl. ($e)');
     }
   }
 

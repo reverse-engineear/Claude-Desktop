@@ -43,8 +43,8 @@ if (-not $SkipBuild) {
         Fail "flutter not found on PATH. Install the Flutter SDK and add its bin folder to PATH."
     }
 
-    Write-Host "==> Building backend (release)..."
-    Push-Location (Join-Path $Root "backend")
+    Write-Host "==> Building engine (release)..."
+    Push-Location (Join-Path $Root "frontend\engine")
     try {
         & cargo build --release
         if ($LASTEXITCODE -ne 0) { Fail "cargo build --release failed with exit code $LASTEXITCODE" }
@@ -62,9 +62,9 @@ if (-not $SkipBuild) {
     }
 }
 
-$BackendExe = Join-Path $Root "backend\target\release\claude-desktop-clone.exe"
-if (-not (Test-Path $BackendExe)) {
-    Fail "backend release binary not found: $BackendExe (build it or rerun without -SkipBuild)"
+$EngineExe = Join-Path $Root "frontend\engine\target\release\claude-desktop-clone.exe"
+if (-not (Test-Path $EngineExe)) {
+    Fail "engine release binary not found: $EngineExe (build it or rerun without -SkipBuild)"
 }
 
 $ReleaseDir = Join-Path $Root "frontend\build\windows\$Arch\runner\Release"
@@ -91,7 +91,7 @@ if (Test-Path $Zip) {
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $Stage "bin"), (Join-Path $Stage "frontend") | Out-Null
 
-Copy-Item -Path $BackendExe -Destination (Join-Path $Stage "bin\claude-desktop-clone-backend.exe") -Force
+Copy-Item -Path $EngineExe -Destination (Join-Path $Stage "bin\claude-desktop-clone-engine.exe") -Force
 Copy-Item -Path (Join-Path $ReleaseDir "*") -Destination (Join-Path $Stage "frontend") -Recurse -Force
 
 $Readme = Join-Path $Root "README.md"
@@ -110,9 +110,9 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Backend = Join-Path $AppDir "bin\claude-desktop-clone-backend.exe"
+$Engine = Join-Path $AppDir "bin\claude-desktop-clone-engine.exe"
 $App = Join-Path $AppDir "frontend\claude_desktop_clone.exe"
-if (-not (Test-Path $Backend)) { throw "Backend executable not found: $Backend" }
+if (-not (Test-Path $Engine)) { throw "Engine executable not found: $Engine" }
 if (-not (Test-Path $App)) { throw "App executable not found: $App" }
 
 $DataDir = $env:CLAUDE_CLONE_DATA_DIR
@@ -126,9 +126,9 @@ if ([string]::IsNullOrWhiteSpace($DataDir)) {
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 $env:CLAUDE_CLONE_DATA_DIR = $DataDir
 
-$BackendOut = Join-Path $DataDir "backend.log"
-$BackendErr = Join-Path $DataDir "backend.err.log"
-$BackendProc = Start-Process -FilePath $Backend -ArgumentList @("--no-static") -WorkingDirectory $AppDir -WindowStyle Hidden -PassThru -RedirectStandardOutput $BackendOut -RedirectStandardError $BackendErr
+$EngineOut = Join-Path $DataDir "engine.log"
+$EngineErr = Join-Path $DataDir "engine.err.log"
+$EngineProc = Start-Process -FilePath $Engine -ArgumentList @("--no-static") -WorkingDirectory $AppDir -WindowStyle Hidden -PassThru -RedirectStandardOutput $EngineOut -RedirectStandardError $EngineErr
 
 $ExitCode = 0
 try {
@@ -139,9 +139,9 @@ try {
     }
     $ExitCode = $LASTEXITCODE
 } finally {
-    if ($BackendProc -and -not $BackendProc.HasExited) {
-        try { $BackendProc.Kill() } catch { }
-        try { $BackendProc.WaitForExit(3000) | Out-Null } catch { }
+    if ($EngineProc -and -not $EngineProc.HasExited) {
+        try { $EngineProc.Kill() } catch { }
+        try { $EngineProc.WaitForExit(3000) | Out-Null } catch { }
     }
 }
 exit $ExitCode

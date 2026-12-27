@@ -55,7 +55,7 @@ void main() {
     expect(Uri.tryParse(defaultApiBase())?.hasScheme, isTrue);
   });
 
-  test('Conversation parses backend JSON', () {
+  test('Conversation parses engine JSON', () {
     final conv = Conversation.fromJson({
       'id': 'conv_1',
       'title': 'Hello',
@@ -86,12 +86,12 @@ void main() {
     expect((b.toJson()['images'] as List).length, 1);
   });
 
-  testWidgets('app boots to a connection screen when backend is unreachable', (tester) async {
+  testWidgets('app boots to a connection screen when engine is unreachable', (tester) async {
     await tester.pumpWidget(const ClaudeCloneApp());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     // The splash or the connection-error screen should be visible.
-    expect(find.textContaining('Claude').evaluate().isNotEmpty || find.textContaining('backend').evaluate().isNotEmpty, isTrue);
+    expect(find.textContaining('Claude').evaluate().isNotEmpty || find.textContaining('engine').evaluate().isNotEmpty, isTrue);
   });
 
   testWidgets('setConversationSearch debounces and sends q query', (tester) async {

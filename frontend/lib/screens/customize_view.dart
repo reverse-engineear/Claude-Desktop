@@ -6,6 +6,8 @@ import '../widgets/common.dart';
 import '../widgets/markdown_view.dart' show kMonoFallback;
 import 'connectors_tab.dart';
 import 'models_tab.dart';
+import 'plugins_tab.dart';
+import 'styles_tab.dart';
 
 class CustomizeView extends StatefulWidget {
   const CustomizeView({super.key});
@@ -15,23 +17,24 @@ class CustomizeView extends StatefulWidget {
 }
 
 class _CustomizeViewState extends State<CustomizeView> {
-  int _tab = 0;
-
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final c = AppColors.of(context);
+    final activeTab = state.customizeTab.clamp(0, 5);
     final tabs = [
       ('Skills', Icons.extension_outlined, state.skills.length),
       ('Connectors', Icons.hub_outlined, state.mcpServers.length),
+      ('Plugins', Icons.widgets_outlined, state.plugins.length),
       ('Models & endpoints', Icons.memory_rounded, state.endpoints.length),
+      ('Styles', Icons.palette_outlined, state.styles.length),
       ('Memories', Icons.psychology_alt_outlined, state.memories.length),
     ];
     return Column(
       children: [
         SectionHeader(
           title: 'Customize',
-          subtitle: 'Skills, MCP connectors, model endpoints, and memories shared across all your chats.',
+          subtitle: 'Skills, MCP connectors, plugins, model endpoints, styles, and memories shared across all your chats.',
         ),
         Container(
           margin: const EdgeInsets.fromLTRB(28, 0, 28, 12),
@@ -40,10 +43,10 @@ class _CustomizeViewState extends State<CustomizeView> {
           child: Row(
             children: List.generate(tabs.length, (i) {
               final t = tabs[i];
-              final sel = _tab == i;
+              final sel = activeTab == i;
               return Expanded(
                 child: HoverBuilder(
-                  onTap: () => setState(() => _tab = i),
+                  onTap: () => state.setCustomizeTab(i),
                   builder: (context, hovering) => AnimatedContainer(
                     duration: const Duration(milliseconds: 130),
                     padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
@@ -69,10 +72,12 @@ class _CustomizeViewState extends State<CustomizeView> {
           ),
         ),
         Expanded(
-          child: switch (_tab) {
+          child: switch (activeTab) {
             1 => const ConnectorsTab(),
-            2 => ModelsTab(onEditEndpoint: (state, {endpoint}) => showEndpointEditor(context, state, endpoint: endpoint)),
-            3 => const _MemoriesTab(),
+            2 => PluginsTab(state: state),
+            3 => ModelsTab(onEditEndpoint: (state, {endpoint}) => showEndpointEditor(context, state, endpoint: endpoint)),
+            4 => StylesTab(state: state),
+            5 => const _MemoriesTab(),
             _ => _SkillsTab(onEditSkill: (state, {skill}) => _showSkillEditor(context, state, skill: skill)),
           },
         ),

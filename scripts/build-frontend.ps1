@@ -30,4 +30,4 @@ if ($Target -eq "windows") {
     Write-Host ""
     Write-Host "Built Linux app under $Root\frontend\build\linux\"
 }
-Write-Host "Start the Rust backend first; the app connects to http://127.0.0.1:8787 by default."
+Write-Host "Start the Rust engine first; the app connects to http://127.0.0.1:8787 by default."

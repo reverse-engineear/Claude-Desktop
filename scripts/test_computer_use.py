@@ -2,7 +2,7 @@
 """End-to-end test for the bundled Computer Use MCP feature.
 
 Starts a private Xvfb display (on Linux, unless DISPLAY is already set and
---no-xvfb is passed), the mock Anthropic/OpenAI provider, and the backend with a
+--no-xvfb is passed), the mock Anthropic/OpenAI provider, and the engine with a
 fresh data dir. Verifies:
   * the Computer Use MCP server is seeded and connected
   * direct MCP calls are blocked until Settings -> Computer use is enabled
@@ -28,12 +28,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BACKEND = ROOT / "backend"
-BIN = os.environ.get("CLAUDE_CLONE_BIN") or str(BACKEND / "target/release/claude-desktop-clone")
+ENGINE = ROOT / "frontend/engine"
+BIN = os.environ.get("CLAUDE_CLONE_BIN") or str(ENGINE / "target/release/claude-desktop-clone")
 if not os.access(BIN, os.X_OK):
-    BIN = str(BACKEND / "target/debug/claude-desktop-clone")
+    BIN = str(ENGINE / "target/debug/claude-desktop-clone")
 if not os.access(BIN, os.X_OK):
-    sys.exit("Backend binary not found. Build it first: scripts/build-backend.sh (or --release)")
+    sys.exit("Engine binary not found. Build it first: scripts/build-engine.sh (or --release)")
 
 PASS = 0
 FAIL = 0
@@ -136,11 +136,11 @@ def main():
     api_port = free_port()
     base = f"http://127.0.0.1:{api_port}"
     try:
-        print(f"Display: {display or '(default)'}; backend: {os.path.basename(BIN)} on {api_port}")
+        print(f"Display: {display or '(default)'}; engine: {os.path.basename(BIN)} on {api_port}")
         mock = subprocess.Popen([sys.executable, str(ROOT / "scripts/mock_provider.py"), str(mock_port)], stdout=open(Path(tmp) / "mock.log", "w"), stderr=subprocess.STDOUT)
         time.sleep(0.4)
         benv = dict(env, CLAUDE_CLONE_DATA_DIR=str(data_dir), CLAUDE_CLONE_PORT=str(api_port))
-        api = subprocess.Popen([BIN, "--no-static"], env=benv, stdout=open(Path(tmp) / "backend.log", "w"), stderr=subprocess.STDOUT)
+        api = subprocess.Popen([BIN, "--no-static"], env=benv, stdout=open(Path(tmp) / "engine.log", "w"), stderr=subprocess.STDOUT)
         for _ in range(80):
             try:
                 st, _ = http(base, "GET", "/api/health", timeout=2)
@@ -149,10 +149,10 @@ def main():
             except Exception:
                 pass
             if api.poll() is not None:
-                raise RuntimeError("Backend exited early: " + (Path(tmp) / "backend.log").read_text()[-1000:])
+                raise RuntimeError("Engine exited early: " + (Path(tmp) / "engine.log").read_text()[-1000:])
             time.sleep(0.25)
         else:
-            raise RuntimeError("Backend did not become healthy")
+            raise RuntimeError("Engine did not become healthy")
 
         print("== seed & gating ==")
         st, settings = http(base, "GET", "/api/settings")

@@ -527,9 +527,38 @@ class AppSettings {
   bool enableFetchUrl;
   bool showToolDetails;
   bool computerUseEnabled;
+  String language;
+  String fontSize;
+  String density;
+  bool showTray;
+  bool notificationsEnabled;
+  bool startupOnLogin;
+  bool hardwareAcceleration;
+  bool spellCheck;
+  int zoomLevel;
+  bool webSearchEnabled;
+  bool deepResearchEnabled;
+  bool voiceEnabled;
+  bool dictationEnabled;
+  bool readAloudEnabled;
+  bool remoteControlEnabled;
+  bool telemetryEnabled;
+  bool betaFeatures;
+  String defaultStyle;
+  bool autoModelSelection;
+  int maxTokens;
+  bool codeModeEnabled;
+  bool autoUpdate;
+  String updateChannel;
+  String defaultWorkspace;
+  bool reduceMotion;
+  bool highContrast;
+  bool editorWordWrap;
+  bool sidebarVisible;
+  bool showUsage;
 
   AppSettings({
-    this.theme = 'system',
+    this.theme = 'light',
     this.displayName = 'there',
     this.defaultEndpointId,
     this.defaultModel,
@@ -542,10 +571,39 @@ class AppSettings {
     this.enableFetchUrl = true,
     this.showToolDetails = true,
     this.computerUseEnabled = false,
+    this.language = 'en',
+    this.fontSize = 'medium',
+    this.density = 'comfortable',
+    this.showTray = true,
+    this.notificationsEnabled = true,
+    this.startupOnLogin = false,
+    this.hardwareAcceleration = true,
+    this.spellCheck = true,
+    this.zoomLevel = 100,
+    this.webSearchEnabled = true,
+    this.deepResearchEnabled = true,
+    this.voiceEnabled = true,
+    this.dictationEnabled = false,
+    this.readAloudEnabled = true,
+    this.remoteControlEnabled = false,
+    this.telemetryEnabled = false,
+    this.betaFeatures = false,
+    this.defaultStyle = 'normal',
+    this.autoModelSelection = false,
+    this.maxTokens = 8192,
+    this.codeModeEnabled = false,
+    this.autoUpdate = true,
+    this.updateChannel = 'stable',
+    this.defaultWorkspace = '',
+    this.reduceMotion = false,
+    this.highContrast = false,
+    this.editorWordWrap = true,
+    this.sidebarVisible = true,
+    this.showUsage = true,
   });
 
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
-        theme: _asString(j['theme'], 'system'),
+        theme: _asString(j['theme'], 'light'),
         displayName: _asString(j['display_name'], 'there'),
         defaultEndpointId: j['default_endpoint_id'] as String?,
         defaultModel: j['default_model'] as String?,
@@ -558,6 +616,304 @@ class AppSettings {
         enableFetchUrl: _asBool(j['enable_fetch_url'], true),
         showToolDetails: _asBool(j['show_tool_details'], true),
         computerUseEnabled: _asBool(j['computer_use_enabled']),
+        language: _asString(j['language'], 'en'),
+        fontSize: _asString(j['font_size'], 'medium'),
+        density: _asString(j['density'], 'comfortable'),
+        showTray: _asBool(j['show_tray'], true),
+        notificationsEnabled: _asBool(j['notifications_enabled'], true),
+        startupOnLogin: _asBool(j['startup_on_login']),
+        hardwareAcceleration: _asBool(j['hardware_acceleration'], true),
+        spellCheck: _asBool(j['spell_check'], true),
+        zoomLevel: _asInt(j['zoom_level'], 100),
+        webSearchEnabled: _asBool(j['web_search_enabled'], true),
+        deepResearchEnabled: _asBool(j['deep_research_enabled'], true),
+        voiceEnabled: _asBool(j['voice_enabled'], true),
+        dictationEnabled: _asBool(j['dictation_enabled']),
+        readAloudEnabled: _asBool(j['read_aloud_enabled'], true),
+        remoteControlEnabled: _asBool(j['remote_control_enabled']),
+        telemetryEnabled: _asBool(j['telemetry_enabled']),
+        betaFeatures: _asBool(j['beta_features']),
+        defaultStyle: _asString(j['default_style'], 'normal'),
+        autoModelSelection: _asBool(j['auto_model_selection']),
+        maxTokens: _asInt(j['max_tokens'], 8192),
+        codeModeEnabled: _asBool(j['code_mode_enabled']),
+        autoUpdate: _asBool(j['auto_update'], true),
+        updateChannel: _asString(j['update_channel'], 'stable'),
+        defaultWorkspace: _asString(j['default_workspace']),
+        reduceMotion: _asBool(j['reduce_motion']),
+        highContrast: _asBool(j['high_contrast']),
+        editorWordWrap: _asBool(j['editor_word_wrap'], true),
+        sidebarVisible: _asBool(j['sidebar_visible'], true),
+        showUsage: _asBool(j['show_usage'], true),
+      );
+}
+
+class PluginInfo {
+  final String id;
+  final String name;
+  final String description;
+  final String version;
+  final String author;
+  final String category;
+  final String source;
+  final String marketplace;
+  final bool installed;
+  final bool enabled;
+  final List<String> permissions;
+  final String icon;
+  final Map<String, dynamic> config;
+  final String createdAt;
+  final String updatedAt;
+
+  PluginInfo({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.version,
+    required this.author,
+    required this.category,
+    required this.source,
+    required this.marketplace,
+    required this.installed,
+    required this.enabled,
+    required this.permissions,
+    required this.icon,
+    required this.config,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory PluginInfo.fromJson(Map<String, dynamic> j) => PluginInfo(
+        id: _asString(j['id']),
+        name: _asString(j['name']),
+        description: _asString(j['description']),
+        version: _asString(j['version'], '1.0.0'),
+        author: _asString(j['author'], 'Anthropic'),
+        category: _asString(j['category'], 'connector'),
+        source: _asString(j['source'], 'bundled'),
+        marketplace: _asString(j['marketplace']),
+        installed: _asBool(j['installed']),
+        enabled: _asBool(j['enabled'], true),
+        permissions: _stringList(j['permissions']),
+        icon: _asString(j['icon'], 'extension'),
+        config: j['config'] is Map ? Map<String, dynamic>.from(j['config'] as Map) : <String, dynamic>{},
+        createdAt: _asString(j['created_at']),
+        updatedAt: _asString(j['updated_at']),
+      );
+}
+
+class StyleItem {
+  final String id;
+  final String name;
+  final String description;
+  final String instructions;
+  final bool enabled;
+  final bool builtin;
+  final String createdAt;
+  final String updatedAt;
+
+  StyleItem({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.instructions,
+    required this.enabled,
+    required this.builtin,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory StyleItem.fromJson(Map<String, dynamic> j) => StyleItem(
+        id: _asString(j['id']),
+        name: _asString(j['name']),
+        description: _asString(j['description']),
+        instructions: _asString(j['instructions']),
+        enabled: _asBool(j['enabled'], true),
+        builtin: _asBool(j['builtin']),
+        createdAt: _asString(j['created_at']),
+        updatedAt: _asString(j['updated_at']),
+      );
+}
+
+class ScheduledTask {
+  final String id;
+  String name;
+  String prompt;
+  String schedule;
+  bool enabled;
+  String? projectId;
+  String? endpointId;
+  String? model;
+  String mode;
+  String workspacePath;
+  String permissionMode;
+  String? nextRunAt;
+  String? lastRunAt;
+  String? lastStatus;
+  String? lastError;
+  int runCount;
+  final String createdAt;
+  final String updatedAt;
+
+  ScheduledTask({
+    required this.id,
+    required this.name,
+    required this.prompt,
+    required this.schedule,
+    required this.enabled,
+    required this.projectId,
+    required this.endpointId,
+    required this.model,
+    required this.mode,
+    required this.workspacePath,
+    required this.permissionMode,
+    required this.nextRunAt,
+    required this.lastRunAt,
+    required this.lastStatus,
+    required this.lastError,
+    required this.runCount,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory ScheduledTask.fromJson(Map<String, dynamic> j) => ScheduledTask(
+        id: _asString(j['id']),
+        name: _asString(j['name']),
+        prompt: _asString(j['prompt']),
+        schedule: _asString(j['schedule']),
+        enabled: _asBool(j['enabled'], true),
+        projectId: j['project_id'] as String?,
+        endpointId: j['endpoint_id'] as String?,
+        model: j['model'] as String?,
+        mode: _asString(j['mode'], 'chat'),
+        workspacePath: _asString(j['workspace_path']),
+        permissionMode: _asString(j['permission_mode'], 'ask'),
+        nextRunAt: j['next_run_at'] as String?,
+        lastRunAt: j['last_run_at'] as String?,
+        lastStatus: j['last_status'] as String?,
+        lastError: j['last_error'] as String?,
+        runCount: _asInt(j['run_count']),
+        createdAt: _asString(j['created_at']),
+        updatedAt: _asString(j['updated_at']),
+      );
+}
+
+class ScheduledRun {
+  final String id;
+  final String taskId;
+  final String status;
+  final String startedAt;
+  final String? finishedAt;
+  final String? conversationId;
+  final String output;
+  final String? error;
+  final int durationMs;
+
+  ScheduledRun({
+    required this.id,
+    required this.taskId,
+    required this.status,
+    required this.startedAt,
+    required this.finishedAt,
+    required this.conversationId,
+    required this.output,
+    required this.error,
+    required this.durationMs,
+  });
+
+  factory ScheduledRun.fromJson(Map<String, dynamic> j) => ScheduledRun(
+        id: _asString(j['id']),
+        taskId: _asString(j['task_id']),
+        status: _asString(j['status']),
+        startedAt: _asString(j['started_at']),
+        finishedAt: j['finished_at'] as String?,
+        conversationId: j['conversation_id'] as String?,
+        output: _asString(j['output']),
+        error: j['error'] as String?,
+        durationMs: _asInt(j['duration_ms']),
+      );
+}
+
+class ProjectFile {
+  final String id;
+  final String projectId;
+  final String name;
+  final String mime;
+  final String content;
+  final int size;
+  final String createdAt;
+
+  ProjectFile({
+    required this.id,
+    required this.projectId,
+    required this.name,
+    required this.mime,
+    required this.content,
+    required this.size,
+    required this.createdAt,
+  });
+
+  factory ProjectFile.fromJson(Map<String, dynamic> j) => ProjectFile(
+        id: _asString(j['id']),
+        projectId: _asString(j['project_id']),
+        name: _asString(j['name']),
+        mime: _asString(j['mime'], 'text/plain'),
+        content: _asString(j['content']),
+        size: _asInt(j['size']),
+        createdAt: _asString(j['created_at']),
+      );
+}
+
+class SavedArtifact {
+  final String id;
+  final String? conversationId;
+  final String? messageId;
+  String title;
+  String language;
+  String code;
+  final String createdAt;
+  String updatedAt;
+
+  SavedArtifact({
+    required this.id,
+    required this.conversationId,
+    required this.messageId,
+    required this.title,
+    required this.language,
+    required this.code,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  factory SavedArtifact.fromJson(Map<String, dynamic> j) => SavedArtifact(
+        id: _asString(j['id']),
+        conversationId: j['conversation_id'] as String?,
+        messageId: j['message_id'] as String?,
+        title: _asString(j['title'], 'Untitled artifact'),
+        language: _asString(j['language'], 'text'),
+        code: _asString(j['code']),
+        createdAt: _asString(j['created_at']),
+        updatedAt: _asString(j['updated_at']),
+      );
+}
+
+class AppNotification {
+  final String id;
+  final String title;
+  final String body;
+  final String kind;
+  bool read;
+  final String createdAt;
+
+  AppNotification({required this.id, required this.title, required this.body, required this.kind, required this.read, required this.createdAt});
+
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        id: _asString(j['id']),
+        title: _asString(j['title']),
+        body: _asString(j['body']),
+        kind: _asString(j['kind'], 'info'),
+        read: _asBool(j['read']),
+        createdAt: _asString(j['created_at']),
       );
 }
 
@@ -593,6 +949,9 @@ class ChatRequest {
   final String? mode;
   final String? workspacePath;
   final String? permissionMode;
+  final bool? webSearch;
+  final bool? deepResearch;
+  final String? styleId;
 
   ChatRequest({
     this.conversationId,
@@ -609,6 +968,9 @@ class ChatRequest {
     this.mode,
     this.workspacePath,
     this.permissionMode,
+    this.webSearch,
+    this.deepResearch,
+    this.styleId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -626,6 +988,9 @@ class ChatRequest {
         if (mode != null) 'mode': mode,
         if (workspacePath != null) 'workspace_path': workspacePath,
         if (permissionMode != null) 'permission_mode': permissionMode,
+        if (webSearch != null) 'web_search': webSearch,
+        if (deepResearch != null) 'deep_research': deepResearch,
+        if (styleId != null) 'style_id': styleId,
       };
 }
 

@@ -25,9 +25,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
-  Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1320, 840);
-  if (!window.Create(L"Claude Desktop Clone", origin, size)) {
+  Win32Window::Point origin(40, 8);
+  Win32Window::Size size(1200, 690);
+  if (!window.Create(L"Claude", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

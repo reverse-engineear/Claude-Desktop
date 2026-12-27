@@ -1,3 +1,4 @@
+// ignore_for_file: use_null_aware_elements
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,24 @@ class AppState extends ChangeNotifier {
   List<McpServer> mcpServers = [];
   List<Memory> memories = [];
   List<Artifact> artifacts = [];
+  List<PluginInfo> plugins = [];
+  List<StyleItem> styles = [];
+  List<ScheduledTask> scheduledTasks = [];
+  List<SavedArtifact> savedArtifacts = [];
+  List<AppNotification> notifications = [];
+  Map<String, dynamic> account = {};
+  Map<String, dynamic> usage = {};
+  Map<String, dynamic> pluginDirectory = {};
+  Map<String, List<ProjectFile>> projectFiles = {};
+  Map<String, dynamic>? pendingApproval;
+  bool webSearchEnabled = true;
+  bool deepResearchEnabled = false;
+  bool sidebarVisible = true;
+  bool quickEntryOpen = false;
+  bool commandPaletteOpen = false;
+  bool sideChatOpen = false;
+  String? selectedStyleId;
+  int customizeTab = 0;
 
   // Navigation
   String section = 'chat';
@@ -34,7 +53,23 @@ class AppState extends ChangeNotifier {
   String? activeProjectId;
   bool loadingConversation = false;
   bool sidebarOpen = true;
-  bool workspacePanelOpen = true;
+  bool workspacePanelOpen = false;
+  bool coworkPanelOpen = false;
+  int workspaceTab = 0;
+
+  // Official Claude UI state
+  bool chatsCollapsed = false;
+  String chatListFilter = 'all'; // all | chats | tasks | scheduled
+  String chatListSort = 'last_activity'; // last_activity | alphabetical
+  bool chatPanelOpen = false;
+  String chatPanelKind = ''; // '' | docs | sheets | slides | whiteboard | design
+  String chatPanelTitle = 'Untitled';
+  String chatPanelBody = '';
+  int homeMood = 0; // 0 waves, 1 snow, 2 plain
+  int greetingIndex = 0;
+  bool planPillDismissed = false;
+  bool _sidebarWasVisible = true;
+  String? settingsInitialTab;
 
   // Composer / chat options
   String selectedEndpointId = '';
@@ -120,10 +155,20 @@ class AppState extends ChangeNotifier {
       _safe(loadMcp),
       _safe(loadArtifacts),
       _safe(loadMemories),
+      _safe(loadPlugins),
+      _safe(loadStyles),
+      _safe(loadScheduledTasks),
+      _safe(loadSavedArtifacts),
+      _safe(loadNotifications),
+      _safe(loadAccount),
+      _safe(loadUsage),
     ]);
     _ensureSelection();
     effort = settings.defaultEffort;
     thinking = settings.defaultThinking;
+    webSearchEnabled = settings.webSearchEnabled;
+    deepResearchEnabled = settings.deepResearchEnabled;
+    sidebarVisible = settings.sidebarVisible;
     booted = true;
     booting = false;
     notifyListeners();
@@ -133,7 +178,7 @@ class AppState extends ChangeNotifier {
     try {
       await fn();
     } catch (_) {
-      // Individual loaders tolerate partial backend failures.
+      // Individual loaders tolerate partial engine failures.
     }
   }
 
@@ -148,8 +193,65 @@ class AppState extends ChangeNotifier {
       _safe(loadMcp),
       _safe(loadArtifacts),
       _safe(loadMemories),
+      _safe(loadPlugins),
+      _safe(loadStyles),
+      _safe(loadScheduledTasks),
+      _safe(loadSavedArtifacts),
+      _safe(loadNotifications),
+      _safe(loadAccount),
+      _safe(loadUsage),
     ]);
     _ensureSelection();
+    notifyListeners();
+  }
+
+  Future<void> loadPlugins() async {
+    final j = await api.get('/api/plugins');
+    plugins = (j as List).whereType<Map>().map((e) => PluginInfo.fromJson(Map<String, dynamic>.from(e))).toList();
+    final d = await api.get('/api/plugins/directory');
+    if (d is Map) pluginDirectory = Map<String, dynamic>.from(d);
+    notifyListeners();
+  }
+
+  Future<void> loadStyles() async {
+    final j = await api.get('/api/styles');
+    styles = (j as List).whereType<Map>().map((e) => StyleItem.fromJson(Map<String, dynamic>.from(e))).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadScheduledTasks() async {
+    final j = await api.get('/api/scheduled-tasks');
+    scheduledTasks = (j as List).whereType<Map>().map((e) => ScheduledTask.fromJson(Map<String, dynamic>.from(e))).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadSavedArtifacts() async {
+    final j = await api.get('/api/saved-artifacts');
+    savedArtifacts = (j as List).whereType<Map>().map((e) => SavedArtifact.fromJson(Map<String, dynamic>.from(e))).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadNotifications() async {
+    final j = await api.get('/api/notifications');
+    notifications = (j as List).whereType<Map>().map((e) => AppNotification.fromJson(Map<String, dynamic>.from(e))).toList();
+    notifyListeners();
+  }
+
+  Future<void> loadAccount() async {
+    final j = await api.get('/api/account');
+    if (j is Map) account = Map<String, dynamic>.from(j);
+    notifyListeners();
+  }
+
+  Future<void> loadUsage() async {
+    final j = await api.get('/api/usage');
+    if (j is Map) usage = Map<String, dynamic>.from(j);
+    notifyListeners();
+  }
+
+  Future<void> loadProjectFiles(String projectId) async {
+    final j = await api.get('/api/projects/$projectId/files');
+    projectFiles[projectId] = (j as List).whereType<Map>().map((e) => ProjectFile.fromJson(Map<String, dynamic>.from(e))).toList();
     notifyListeners();
   }
 
@@ -250,10 +352,13 @@ class AppState extends ChangeNotifier {
     final epModels = models.where((m) => m.endpointId == ep!.id).toList();
     final ids = epModels.map((m) => m.id).toSet();
     if (selectedModel.isEmpty || !ids.contains(selectedModel)) {
-      if (ep.defaultModel != null && ids.contains(ep.defaultModel)) {
-        selectedModel = ep.defaultModel!;
-      } else if (settings.defaultModel != null && ids.contains(settings.defaultModel)) {
+      final sonnet = epModels.where((m) => m.id == 'claude-sonnet-5-6').firstOrNull;
+      if (settings.defaultModel != null && ids.contains(settings.defaultModel)) {
         selectedModel = settings.defaultModel!;
+      } else if (ep.provider == 'anthropic' && sonnet != null) {
+        selectedModel = sonnet.id;
+      } else if (ep.defaultModel != null && ids.contains(ep.defaultModel)) {
+        selectedModel = ep.defaultModel!;
       } else if (epModels.isNotEmpty) {
         selectedModel = epModels.first.id;
       } else if (ep.models.isNotEmpty) {
@@ -303,6 +408,90 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setWebSearchEnabled(bool value) {
+    webSearchEnabled = value;
+    notifyListeners();
+  }
+
+  void setDeepResearchEnabled(bool value) {
+    deepResearchEnabled = value;
+    notifyListeners();
+  }
+
+  void setSidebarVisible(bool value) {
+    sidebarVisible = value;
+    notifyListeners();
+  }
+
+  /// Open the right-hand artifact panel (docs, sheets, slides, whiteboard, design).
+  /// Like the official app, opening it collapses the left sidebar to give the
+  /// document room; closing it restores the sidebar.
+  void openChatPanel([String? kind]) {
+    if (sidebarVisible) {
+      _sidebarWasVisible = true;
+      sidebarVisible = false;
+    }
+    chatPanelOpen = true;
+    if (kind != null && kind.isNotEmpty && kind != chatPanelKind) {
+      chatPanelKind = kind;
+      chatPanelTitle = 'Untitled';
+      chatPanelBody = '';
+    }
+    notifyListeners();
+  }
+
+  void closeChatPanel() {
+    chatPanelOpen = false;
+    if (_sidebarWasVisible && !sidebarVisible) sidebarVisible = true;
+    notifyListeners();
+  }
+
+  void toggleChatPanel([String? kind]) {
+    if (chatPanelOpen && (kind == null || kind == chatPanelKind)) {
+      closeChatPanel();
+    } else {
+      openChatPanel(kind);
+    }
+  }
+
+  void setChatPanelKind(String kind) {
+    chatPanelKind = kind;
+    notifyListeners();
+  }
+
+  void cycleHomeMood() {
+    homeMood = (homeMood + 1) % 3;
+    greetingIndex++;
+    notifyListeners();
+  }
+
+  void dismissPlanPill() {
+    planPillDismissed = true;
+    notifyListeners();
+  }
+
+  void openSettings([String? tab]) {
+    settingsInitialTab = tab;
+    commandPaletteOpen = false;
+    section = 'settings';
+    notifyListeners();
+  }
+
+  void toggleQuickEntry() {
+    quickEntryOpen = !quickEntryOpen;
+    notifyListeners();
+  }
+
+  void toggleCommandPalette() {
+    commandPaletteOpen = !commandPaletteOpen;
+    notifyListeners();
+  }
+
+  void toggleSideChat() {
+    sideChatOpen = !sideChatOpen;
+    notifyListeners();
+  }
+
   void toggleSkill(String id) {
     if (selectedSkillIds.contains(id)) {
       selectedSkillIds.remove(id);
@@ -329,13 +518,53 @@ class AppState extends ChangeNotifier {
   // -------------------------------------------------------------------------
 
   void setSection(String s) {
-    section = s;
+    if (s == 'code') {
+      if (sessionMode != 'code') {
+        sessionMode = 'code';
+        activeConversation = null;
+        messages = [];
+        chatError = null;
+        statusNotice = null;
+        pendingCancel = false;
+        _cancelRequested = false;
+        live.clear();
+        selectedSkillIds = [];
+        attachments = [];
+        effort = settings.defaultEffort;
+        thinking = settings.defaultThinking;
+        incognitoDraft = false;
+      }
+      section = 'code';
+    } else {
+      if (section == 'code' && s == 'chat') {
+        sessionMode = 'chat';
+        activeConversation = null;
+        messages = [];
+        chatError = null;
+        statusNotice = null;
+        live.clear();
+        selectedSkillIds = [];
+        attachments = [];
+      }
+      section = s;
+    }
+    notifyListeners();
+  }
+
+  void setCustomizeTab(int tab) {
+    customizeTab = tab.clamp(0, 5);
+    section = 'customize';
     notifyListeners();
   }
 
   void setSessionMode(String mode) {
     if (sessionMode == mode) return;
     sessionMode = mode;
+    if (mode == 'code') {
+      section = 'code';
+    } else if (section == 'code') {
+      section = 'chat';
+    }
     activeConversation = null;
     messages = [];
     chatError = null;
@@ -355,7 +584,7 @@ class AppState extends ChangeNotifier {
   void startNewChat({String? mode, String? projectId, bool clearProject = false, bool incognito = false}) {
     if (sending) return;
     if (mode != null) sessionMode = mode;
-    section = 'chat';
+    section = sessionMode == 'code' ? 'code' : 'chat';
     activeConversation = null;
     messages = [];
     chatError = null;
@@ -499,7 +728,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// Stops the in-flight assistant turn. Unlocks the composer immediately and
-  /// asks the backend to stop streaming, keeping any partial output.
+  /// asks the engine to stop streaming, keeping any partial output.
   Future<void> stopGeneration() async {
     if (!sending && !live.active) return;
     _cancelRequested = true;
@@ -523,7 +752,7 @@ class AppState extends ChangeNotifier {
     try {
       await api.cancelConversationTurn(id);
     } catch (_) {
-      // Best-effort: the stream may already have finished or the backend is gone.
+      // Best-effort: the stream may already have finished or the engine is gone.
     }
   }
 
@@ -557,6 +786,9 @@ class AppState extends ChangeNotifier {
       mode: sessionMode,
       workspacePath: workspacePath,
       permissionMode: permissionMode,
+      webSearch: webSearchEnabled,
+      deepResearch: deepResearchEnabled,
+      styleId: settings.defaultStyle,
     );
 
     try {
@@ -696,6 +928,13 @@ class AppState extends ChangeNotifier {
         live.runningTool = null;
         live.runningToolId = null;
         break;
+      case 'approval_request':
+        pendingApproval = Map<String, dynamic>.from(d);
+        notifyListeners();
+        return;
+      case 'approval_resolved':
+        pendingApproval = null;
+        break;
       case 'message':
         if (d['message'] is Map) {
           final msg = Message.fromJson(Map<String, dynamic>.from(d['message'] as Map));
@@ -750,7 +989,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> updateSettings(Map<String, dynamic> patch) async {
     final j = await api.patch('/api/settings', patch);
-    if (j is Map) settings = AppSettings.fromJson(Map<String, dynamic>.from(j));
+    if (j is Map) {
+      settings = AppSettings.fromJson(Map<String, dynamic>.from(j));
+      webSearchEnabled = settings.webSearchEnabled;
+      deepResearchEnabled = settings.deepResearchEnabled;
+      sidebarVisible = settings.sidebarVisible;
+    }
     notifyListeners();
   }
 
@@ -941,6 +1185,298 @@ class AppState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> fsRoots() async {
     final j = await api.get('/api/fs/roots');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  // -------------------------------------------------------------------------
+  // Interactive approvals / conversation actions
+  // -------------------------------------------------------------------------
+
+  Future<void> resolveApproval(bool approved) async {
+    final pending = pendingApproval;
+    if (pending == null) return;
+    pendingApproval = null;
+    notifyListeners();
+    await api.post('/api/chat/approval', {'id': pending['id'], 'approved': approved});
+  }
+
+  Future<void> editMessage(String conversationId, String messageId, String content, {bool truncate = true}) async {
+    await api.put('/api/conversations/$conversationId/messages/$messageId', {'content': content, 'truncate': truncate});
+    if (activeConversation?.id == conversationId) {
+      final j = await api.getConversation(conversationId);
+      final detail = ConversationDetail.fromJson(Map<String, dynamic>.from(j as Map));
+      activeConversation = detail.conversation;
+      messages = detail.messages;
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteMessage(String conversationId, String messageId) async {
+    await api.delete('/api/conversations/$conversationId/messages/$messageId');
+    await openConversation(conversationId);
+  }
+
+  Future<Conversation> branchConversation(String conversationId, {String? messageId, String? title}) async {
+    final j = await api.post('/api/conversations/$conversationId/branch', {
+      if (messageId != null) 'message_id': messageId,
+      if (title != null) 'title': title,
+    });
+    final detail = ConversationDetail.fromJson(Map<String, dynamic>.from(j as Map));
+    await loadConversations();
+    await openConversation(detail.conversation.id);
+    return detail.conversation;
+  }
+
+  Future<void> sendFeedback(String conversationId, String messageId, String rating, {String? comment}) async {
+    await api.post('/api/conversations/$conversationId/messages/$messageId/feedback', {
+      'rating': rating,
+      if (comment != null) 'comment': comment,
+    });
+  }
+
+  Future<String> shareConversation(String conversationId) async {
+    final j = await api.post('/api/conversations/$conversationId/share');
+    final token = (j as Map)['token'] as String? ?? '';
+    return '${api.baseUrl}/api/shared/$token';
+  }
+
+  // -------------------------------------------------------------------------
+  // Plugins / styles / scheduled / artifacts / project files
+  // -------------------------------------------------------------------------
+
+  Future<void> installPlugin({String? id, String? path, Map<String, dynamic>? manifest}) async {
+    await api.post('/api/plugins/install', {
+      if (id != null) 'id': id,
+      if (path != null) 'path': path,
+      if (manifest != null) 'manifest': manifest,
+    });
+    await loadPlugins();
+  }
+
+  Future<void> savePlugin({String? id, required Map<String, dynamic> body}) async {
+    if (id == null) {
+      await api.post('/api/plugins', body);
+    } else {
+      await api.put('/api/plugins/$id', body);
+    }
+    await loadPlugins();
+  }
+
+  Future<void> deletePlugin(String id) async {
+    await api.delete('/api/plugins/$id');
+    await loadPlugins();
+  }
+
+  Future<void> togglePlugin(String id) async {
+    await api.post('/api/plugins/$id/toggle');
+    await loadPlugins();
+  }
+
+  Future<void> addMarketplace(String name, String url) async {
+    await api.post('/api/plugin-marketplaces', {'name': name, 'url': url});
+    await loadPlugins();
+  }
+
+  Future<void> refreshMarketplace(String id) async {
+    await api.post('/api/plugin-marketplaces/$id/refresh');
+    await loadPlugins();
+  }
+
+  Future<void> deleteMarketplace(String id) async {
+    await api.delete('/api/plugin-marketplaces/$id');
+    await loadPlugins();
+  }
+
+  Future<void> saveStyle({String? id, required String name, required String description, required String instructions}) async {
+    final body = {'name': name, 'description': description, 'instructions': instructions};
+    if (id == null) {
+      await api.post('/api/styles', body);
+    } else {
+      await api.put('/api/styles/$id', body);
+    }
+    await loadStyles();
+  }
+
+  Future<void> deleteStyle(String id) async {
+    await api.delete('/api/styles/$id');
+    await loadStyles();
+  }
+
+  Future<void> createScheduledTask(Map<String, dynamic> body) async {
+    await api.post('/api/scheduled-tasks', body);
+    await loadScheduledTasks();
+  }
+
+  Future<void> updateScheduledTask(String id, Map<String, dynamic> body) async {
+    await api.put('/api/scheduled-tasks/$id', body);
+    await loadScheduledTasks();
+  }
+
+  Future<void> deleteScheduledTask(String id) async {
+    await api.delete('/api/scheduled-tasks/$id');
+    await loadScheduledTasks();
+  }
+
+  Future<void> toggleScheduledTask(String id) async {
+    await api.post('/api/scheduled-tasks/$id/toggle');
+    await loadScheduledTasks();
+  }
+
+  Future<Map<String, dynamic>> runScheduledTask(String id) async {
+    final j = await api.post('/api/scheduled-tasks/$id/run');
+    await loadScheduledTasks();
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<List<ScheduledRun>> scheduledRuns(String id) async {
+    final j = await api.get('/api/scheduled-tasks/$id/runs');
+    return (j as List).whereType<Map>().map((e) => ScheduledRun.fromJson(Map<String, dynamic>.from(e))).toList();
+  }
+
+  Future<void> addProjectFile(String projectId, Map<String, dynamic> body) async {
+    await api.post('/api/projects/$projectId/files', body);
+    await loadProjectFiles(projectId);
+  }
+
+  Future<void> deleteProjectFile(String projectId, String fileId) async {
+    await api.delete('/api/projects/$projectId/files/$fileId');
+    await loadProjectFiles(projectId);
+  }
+
+  Future<SavedArtifact> saveArtifact({required String title, required String language, required String code, String? conversationId, String? messageId}) async {
+    final j = await api.post('/api/saved-artifacts', {
+      'title': title,
+      'language': language,
+      'code': code,
+      if (conversationId != null) 'conversation_id': conversationId,
+      if (messageId != null) 'message_id': messageId,
+    });
+    await loadSavedArtifacts();
+    return SavedArtifact.fromJson(Map<String, dynamic>.from(j as Map));
+  }
+
+  Future<void> deleteSavedArtifact(String id) async {
+    await api.delete('/api/saved-artifacts/$id');
+    await loadSavedArtifacts();
+  }
+
+  Future<Map<String, dynamic>> openArtifact({required String title, required String language, required String code}) async {
+    final j = await api.post('/api/artifacts/open', {'title': title, 'language': language, 'code': code});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> exportArtifact({required String title, required String language, required String code}) async {
+    final j = await api.post('/api/artifacts/export', {'title': title, 'language': language, 'code': code});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  // -------------------------------------------------------------------------
+  // Extended platform features
+  // -------------------------------------------------------------------------
+
+  Future<Map<String, dynamic>> speakText(String text) async {
+    final j = await api.post('/api/voice/speak', {'text': text});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> listenDictation({int seconds = 6}) async {
+    final j = await api.post('/api/voice/listen', {'seconds': seconds});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<void> reloadMcp() async {
+    await api.post('/api/mcp/reload');
+    await loadMcp();
+  }
+
+  Future<Map<String, dynamic>> exportData() async {
+    final j = await api.get('/api/export');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> importData(dynamic data, {String mode = 'merge'}) async {
+    final j = await api.post('/api/import', {'data': data, 'mode': mode});
+    await reloadAll();
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> exportTemplate(String format) async {
+    final j = await api.post('/api/templates/export', {'format': format});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> getDiagnostics() async {
+    final j = await api.get('/api/diagnostics');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> checkUpdates() async {
+    final j = await api.get('/api/updates/check');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<void> clearCache() async {
+    await api.post('/api/maintenance/clear-cache', {'confirm': true});
+  }
+
+  Future<void> resetAppData({bool keepAccount = true}) async {
+    await api.post('/api/maintenance/reset', {'confirm': true, 'keep_account': keepAccount});
+    await reloadAll();
+  }
+
+  Future<Map<String, dynamic>> remoteStatus() async {
+    final j = await api.get('/api/remote/status');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> toggleRemote(bool enabled) async {
+    final j = await api.post('/api/remote/pair', {'enabled': enabled});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> enterprisePolicy() async {
+    final j = await api.get('/api/enterprise/policy');
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> searchWeb(String q, {int count = 8}) async {
+    final j = await api.get('/api/web/search', query: {'q': q, 'count': '$count'});
+    final m = Map<String, dynamic>.from(j as Map);
+    return (m['results'] as List? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  Future<Map<String, dynamic>> gitAction(String path, String action, [Map<String, dynamic>? args]) async {
+    final j = await api.post('/api/workspace/git', {'path': path, 'action': action, if (args != null) 'args': args});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> runTerminal(String command, {String? path, int timeoutMs = 30000}) async {
+    final j = await api.post('/api/workspace/terminal', {'command': command, if (path != null) 'path': path, 'timeout_ms': timeoutMs});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> workspaceFs(String action, Map<String, dynamic> body) async {
+    final j = await api.post('/api/workspace/fs/$action', body);
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> workspaceSearch(String path, String q, {bool regex = false}) async {
+    final j = await api.get('/api/workspace/fs/search', query: {'path': path, 'q': q, 'regex': '$regex'});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> workspacePreview(String path) async {
+    final j = await api.get('/api/workspace/fs/preview', query: {'path': path});
+    return Map<String, dynamic>.from(j as Map);
+  }
+
+  Future<Map<String, dynamic>> openPreview({String? path, String? content, String? language, String? title}) async {
+    final j = await api.post('/api/workspace/preview/open', {
+      if (path != null) 'path': path,
+      if (content != null) 'content': content,
+      if (language != null) 'language': language,
+      if (title != null) 'title': title,
+    });
     return Map<String, dynamic>.from(j as Map);
   }
 }

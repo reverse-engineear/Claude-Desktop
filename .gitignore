@@ -1,5 +1,5 @@
 # Build outputs
-/backend/target/
+/frontend/engine/target/
 /frontend/build/
 /frontend/.dart_tool/
 /frontend/.idea/

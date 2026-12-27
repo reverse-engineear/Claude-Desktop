@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../app_state.dart';
 import '../models.dart';
@@ -7,60 +8,11 @@ import '../widgets/common.dart';
 import '../widgets/markdown_view.dart';
 import 'models_tab.dart' show formatKeyValueLines, parseKeyValueLines;
 
-class ConnectorsTab extends StatelessWidget {
+class ConnectorsTab extends StatefulWidget {
   const ConnectorsTab({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final state = AppScope.of(context);
-    final c = AppColors.of(context);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 4, 28, 28),
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                'Connect Model Context Protocol servers over stdio or HTTP/SSE. Their tools are exposed to Claude in every chat, alongside built-in workspace tools.',
-                style: TextStyle(fontSize: 13.5, color: c.muted, height: 1.45),
-              ),
-            ),
-            const SizedBox(width: 12),
-            OutlinedButton.icon(
-              onPressed: () => _importConfig(context, state),
-              icon: const Icon(Icons.content_paste_rounded, size: 16),
-              label: const Text('Import JSON'),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: () => _editServer(context, state),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add connector'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (state.mcpServers.isEmpty)
-          CardBox(
-            child: EmptyState(
-              icon: Icons.hub_outlined,
-              title: 'No MCP connectors',
-              message: 'Add a stdio command like `npx -y @modelcontextprotocol/server-filesystem ~/Documents` or an HTTP endpoint.',
-              action: FilledButton.icon(
-                onPressed: () => _editServer(context, state),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add connector'),
-              ),
-            ),
-          ),
-        ...state.mcpServers.map((s) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: _McpCard(server: s),
-            )),
-      ],
-    );
-  }
+  State<ConnectorsTab> createState() => _ConnectorsTabState();
 
   static Future<void> _importConfig(BuildContext context, AppState state) async {
     final ctl = TextEditingController(text: '{\n  "mcpServers": {\n    \n  }\n}');
@@ -293,6 +245,89 @@ class ConnectorsTab extends StatelessWidget {
   }
 }
 
+class _ConnectorsTabState extends State<ConnectorsTab> {
+  bool _reloading = false;
+
+  Future<void> _reloadMcp() async {
+    if (_reloading) return;
+    setState(() => _reloading = true);
+    final state = AppScope.of(context, listen: false);
+    try {
+      await state.reloadMcp();
+      if (mounted) showToast(context, 'MCP configuration reloaded');
+    } catch (e) {
+      if (mounted) showToast(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => _reloading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = AppScope.of(context);
+    final c = AppColors.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 4, 28, 28),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                'Connect Model Context Protocol servers over stdio or HTTP/SSE. Their tools are exposed to Claude in every chat, alongside built-in workspace tools. After editing config files on disk, reload the MCP configuration to apply changes.',
+                style: TextStyle(fontSize: 13.5, color: c.muted, height: 1.45),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _reloading ? null : _reloadMcp,
+                  icon: _reloading
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      : const Icon(Icons.sync_rounded, size: 16),
+                  label: Text(_reloading ? 'Reloading…' : 'Reload MCP'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => ConnectorsTab._importConfig(context, state),
+                  icon: const Icon(Icons.content_paste_rounded, size: 16),
+                  label: const Text('Import JSON'),
+                ),
+                FilledButton.icon(
+                  onPressed: () => ConnectorsTab._editServer(context, state),
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Add connector'),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (state.mcpServers.isEmpty)
+          CardBox(
+            child: EmptyState(
+              icon: Icons.hub_outlined,
+              title: 'No MCP connectors',
+              message: 'Add a stdio command like `npx -y @modelcontextprotocol/server-filesystem ~/Documents` or an HTTP endpoint.',
+              action: FilledButton.icon(
+                onPressed: () => ConnectorsTab._editServer(context, state),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add connector'),
+              ),
+            ),
+          ),
+        ...state.mcpServers.map((s) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _McpCard(server: s),
+            )),
+      ],
+    );
+  }
+}
+
 class _McpCard extends StatefulWidget {
   final McpServer server;
 
@@ -332,7 +367,13 @@ class _McpCardState extends State<_McpCard> {
                 height: 38,
                 decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
                 alignment: Alignment.center,
-                child: Icon(s.transport == 'stdio' ? Icons.terminal_rounded : Icons.cloud_outlined, size: 18, color: statusColor),
+                child: Icon(
+                  s.transport == 'stdio'
+                      ? Icons.terminal_rounded
+                      : (s.transport == 'sse' ? Icons.stream_rounded : Icons.cloud_outlined),
+                  size: 18,
+                  color: statusColor,
+                ),
               ),
               const SizedBox(width: 11),
               Expanded(
@@ -343,7 +384,10 @@ class _McpCardState extends State<_McpCard> {
                       children: [
                         Flexible(child: Text(s.name, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text))),
                         const SizedBox(width: 8),
-                        Pill(s.transport == 'stdio' ? 'stdio' : 'http', color: c.muted),
+                        Pill(
+                          s.transport == 'stdio' ? 'stdio' : (s.transport == 'sse' ? 'sse' : 'http'),
+                          color: s.transport == 'sse' ? c.accent : c.muted,
+                        ),
                         const SizedBox(width: 6),
                         Pill(statusLabel, color: statusColor, icon: s.status == 'connected' ? Icons.circle : (s.status == 'error' ? Icons.error_outline_rounded : null), fontSize: 10.5),
                       ],
@@ -699,12 +743,169 @@ class _McpCardState extends State<_McpCard> {
     try {
       final res = await state.callMcpTool(widget.server.id, tool, args);
       final text = _mcpResultPreview(res);
-      setState(() => _log = 'Tool: $tool\n\n$text');
+      if (mounted) setState(() => _log = 'Tool: $tool\n\n$text');
       await state.loadMcp();
+      if (mounted && context.mounted) {
+        await _showToolResultDialog(context, tool, res);
+      }
     } catch (e) {
-      setState(() => _log = 'Tool: $tool\n\nError: $e');
+      if (mounted) setState(() => _log = 'Tool: $tool\n\nError: $e');
       if (context.mounted) showToast(context, '$e', error: true);
     }
+  }
+
+  Future<void> _showToolResultDialog(BuildContext context, String tool, Map<String, dynamic> res) async {
+    final content = res['content'];
+    final blocks = <Widget>[];
+    if (content is List) {
+      for (final item in content) {
+        if (item is Map && '${item['type'] ?? ''}' == 'image') {
+          final mime = '${item['mimeType'] ?? item['mime_type'] ?? 'image/png'}';
+          var data = '${item['data'] ?? ''}'.trim();
+          final comma = data.indexOf(',');
+          if (data.startsWith('data:') && comma >= 0) data = data.substring(comma + 1);
+          if (data.isEmpty) {
+            blocks.add(_textBlock(context, '[image: $mime — no image data]', mono: true));
+          } else {
+            try {
+              final bytes = base64Decode(data);
+              blocks.add(Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.of(context).codeBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.of(context).border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Image.memory(
+                        bytes,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, error, _) => Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Text('[Unable to decode image: $mime]', style: TextStyle(fontSize: 12.5, color: AppColors.of(context).danger)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text('$mime · ${bytes.length} bytes', style: TextStyle(fontSize: 11, color: AppColors.of(context).muted)),
+                  ],
+                ),
+              ));
+            } catch (e) {
+              blocks.add(_textBlock(context, '[Invalid base64 image ($mime): $e]', mono: true));
+            }
+          }
+        } else if (item is Map && '${item['type'] ?? ''}' == 'text' && item['text'] != null) {
+          blocks.add(_textBlock(context, '${item['text']}'));
+        } else if (item is Map && '${item['type'] ?? ''}' == 'resource' && item['resource'] is Map) {
+          final resource = Map<String, dynamic>.from(item['resource'] as Map);
+          final text = resource['text'];
+          blocks.add(_textBlock(
+            context,
+            text != null ? '$text' : prettyJson(resource),
+            mono: text == null,
+          ));
+        } else {
+          blocks.add(_textBlock(context, item is String ? item : prettyJson(item), mono: true));
+        }
+      }
+    } else {
+      final text = content == null ? prettyJson(res) : (content is String ? content : prettyJson(content));
+      blocks.add(_textBlock(context, text, mono: content != null && content is! String));
+    }
+    if (blocks.isEmpty) {
+      blocks.add(_textBlock(context, prettyJson(res), mono: true));
+    }
+
+    final c = AppColors.of(context);
+    final isError = res['isError'] == true || res['is_error'] == true;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 720),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.build_outlined, size: 19, color: isError ? c.danger : c.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Tool result · $tool',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                      ),
+                    ),
+                    if (isError) Pill('Error', color: c.danger, fontSize: 10.5),
+                    IconButton(icon: const Icon(Icons.close_rounded, size: 19), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+              ),
+              Container(height: 1, color: c.border),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: blocks,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 9, 10, 9),
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: c.border))),
+                child: Row(
+                  children: [
+                    Expanded(child: Text('Returned by ${widget.server.name}', style: TextStyle(fontSize: 11.5, color: c.faint))),
+                    TextButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: prettyJson(res)));
+                        if (ctx.mounted) showToast(ctx, 'Result copied');
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 14),
+                      label: const Text('Copy JSON'),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _textBlock(BuildContext context, String text, {bool mono = false}) {
+    final c = AppColors.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: mono ? c.codeBg : c.card,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.border),
+      ),
+      child: SelectableText(
+        text,
+        style: TextStyle(
+          fontFamily: mono ? 'monospace' : null,
+          fontFamilyFallback: mono ? kMonoFallback : null,
+          fontSize: mono ? 12 : 13.2,
+          height: 1.45,
+          color: c.text,
+        ),
+      ),
+    );
   }
 
   static String _mcpResultPreview(Map<String, dynamic> res) {
